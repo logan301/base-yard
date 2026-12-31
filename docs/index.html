@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Base Yard: practice Rust base building</title>
-<meta name="description" content="Practice Rust base building in your browser with the building plan and hammer. Free, no sign-up.">
+<meta name="description" content="Practice Rust base building in your browser: building plan, hammer, real stability and every base deployable. Free, no sign-up.">
 <meta property="og:title" content="Base Yard">
-<meta property="og:description" content="Practice Rust base building in your browser with the building plan and hammer.">
+<meta property="og:description" content="Practice Rust base building in your browser: building plan, hammer, real stability and every base deployable.">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://logan301.github.io/base-yard/card.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -23,19 +23,25 @@
   <div id="hud">
     <div id="cross"></div>
     <div id="info"></div>
-    <div id="belt"></div>
     <div id="touch">
       <div id="stick"><i></i></div>
-      <button id="t-menu" data-a="pause">Menu</button>
+      <div id="tops"><button data-a="bag">Inventory</button><button data-a="fly">Noclip</button><button data-a="pause">Menu</button></div>
       <div id="pads">
         <button data-a="ring">Wheel</button>
         <button data-a="spin">Rotate</button>
+        <button data-k="KeyE">Open</button>
         <button data-k="KeyC">Crouch</button>
         <button data-k="Space">Jump</button>
         <button data-a="use" class="main">Use</button>
       </div>
     </div>
     <div id="wheel"></div>
+    <div id="bag">
+      <header><input id="find" type="search" data-t="find" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search items"><button data-a="bag" aria-label="Close inventory">Close</button></header>
+      <nav id="tabs"></nav>
+      <div id="grid"></div>
+    </div>
+    <div id="belt"></div>
   </div>
   <div id="panel"></div>
   <div id="toast" role="status"></div>

@@ -1,48 +1,91 @@
 /// Bases as short text codes, for saving your base.
 namespace yard
 
-pub const MAX_PIECES: u64 = 1500
+pub const MAX_PIECES: u64 = 2500
 const REC: u64 = 10
+const IS_ITEM: u8 = 255
 
 fn put16(mut o: Vec<u8>, x: f32) {
     o.push_u16_le((clampf(std.f32.round(x * 512.0), -32000.0, 32000.0) + 32768.0).to_u32().to_u16())
-}
-
-pub fn encode_base(ps: Vec<Piece>) -> str {
-    let o: Vec<u8> = [2]
-    for p in ps {
-        o.push(p.kind.to_u8())
-        o.push(p.grade.to_u8())
-        put16(mut o, p.p.x)
-        put16(mut o, p.p.y)
-        put16(mut o, p.p.z)
-        let turns = p.yaw / (2.0 * PI)
-        let part = turns - std.f32.floor(turns)
-        o.push_u16_le((clampf(part, 0.0, 0.99999) * 65535.0).to_u32().to_u16())
-    }
-    std.enc.base64_str(o, .UrlNoPad)
 }
 
 fn get16(b: Vec<u8>, at: u64) -> f32 {
     ((b[at].to_u32() + b[at + 1].to_u32() * 256).to_f32() - 32768.0) / 512.0
 }
 
-/// Reads a code back. Anything that is not a sane base gives `.None`.
-pub fn decode_base(code: str) -> Option<Vec<Piece>> {
-    if code.len() > MAX_PIECES * 16 { return .None }
+fn num16(b: Vec<u8>, at: u64) -> u32 { b[at].to_u32() + b[at + 1].to_u32() * 256 }
+
+/// Items are saved by name, squeezed into 16 bits, so old bases survive new items being added.
+pub fn code_hash(s: str) -> u32 {
+    let h: u64 = 2166136261
+    for c in bytes(s) { h = ((h ^ c.to_u64()) * 16777619) % 4294967296 }
+    ((h ^ (h >> 16)) % 65536).to_u32()
+}
+
+pub fn encode_base(w: World, r: Rules) -> str {
+    let o: Vec<u8> = [3]
+    for p in w.ps {
+        if p.is_block() {
+            o.push(p.kind.to_u8())
+            o.push(p.grade.to_u8())
+        } else {
+            o.push(IS_ITEM)
+            let flags: u32 = p.leaf * 4
+            if p.open { flags += 1 }
+            if p.kin { flags += 2 }
+            o.push(flags.to_u8())
+            o.push_u16_le(code_hash(r.items[p.item.to_u64()].code).to_u16())
+            let h = w.find(p.host)
+            o.push_u16_le((if h == NOBODY { 0 } else { h + 1 }).to_u16())
+        }
+        put16(mut o, p.p.x)
+        put16(mut o, p.p.y)
+        put16(mut o, p.p.z)
+        if p.is_block() {
+            let turns = p.q.yaw() / (2.0 * PI)
+            let part = turns - std.f32.floor(turns)
+            o.push_u16_le((clampf(part, 0.0, 0.99999) * 65535.0).to_u32().to_u16())
+        } else { for x in [p.q.x, p.q.y, p.q.z, p.q.w] { put16(mut o, x * 60.0) } }
+    }
+    std.enc.base64_str(o, .UrlNoPad)
+}
+
+/// Reads a code back. Anything that is not a sane base gives `.None`; items it does not know are left out.
+pub fn decode_base(code: str, r: Rules) -> Option<Vec<Piece>> {
+    if code.len() > MAX_PIECES * 28 { return .None }
     let .Ok(b) = try std.enc.base64_decode_vec(std.bytes.of_str(code), .UrlNoPad) else { return .None }
-    if b.len() < 1 || b[0] != 2 || (b.len() - 1) % REC != 0 { return .None }
-    let n = (b.len() - 1) / REC
-    if n > MAX_PIECES { return .None }
+    if b.len() < 1 || b[0] < 2 || b[0] > 3 { return .None }
     let ps: Vec<Piece> = []
-    for i in 0..n {
-        let at = 1 + i * REC
-        let kind = b[at].to_u32()
-        let grade = b[at + 1].to_u32()
-        if kind >= KINDS || grade > G_TOP { return .None }
-        let p = v3(get16(b, at + 2), get16(b, at + 4), get16(b, at + 6))
-        let turn = (b[at + 8].to_u32() + b[at + 9].to_u32() * 256).to_f32() / 65535.0
-        ps.push(piece(kind, grade, p, turn * 2.0 * PI))
+    let at: u64 = 1
+    while at < b.len() {
+        let item = b[at] == IS_ITEM
+        let size: u64 = if item { 20 } else { REC }
+        if at + size > b.len() || ps.len() >= MAX_PIECES { return .None }
+        if item {
+            let want = num16(b, at + 2)
+            let p = v3(get16(b, at + 6), get16(b, at + 8), get16(b, at + 10))
+            let q = Q4 { x: get16(b, at + 12) / 60.0, y: get16(b, at + 14) / 60.0, z: get16(b, at + 16) / 60.0, w: get16(b, at + 18) / 60.0 }
+            let n: u32 = BLOCK
+            for i in 0..r.items.len() { if code_hash(r.items[i].code) == want { n = i.to_u32() } }
+            // A block in a wrong place stands in for an unknown item, so hosts keep their numbers.
+            if n == BLOCK { return .None }
+            let x = thing(r, n, p, q.norm())
+            let f = b[at + 1].to_u32()
+            x.open = f & 1 == 1
+            x.swing = if x.open { 1.0 } else { 0.0 }
+            x.kin = f & 2 == 2
+            x.leaf = f / 4
+            x.host = num16(b, at + 4)
+            ps.push(x)
+        } else {
+            let kind = b[at].to_u32()
+            let grade = b[at + 1].to_u32()
+            if kind >= KINDS || grade > G_TOP { return .None }
+            let p = v3(get16(b, at + 2), get16(b, at + 4), get16(b, at + 6))
+            let turn = num16(b, at + 8).to_f32() / 65535.0
+            ps.push(piece(kind, grade, p, turn * 2.0 * PI))
+        }
+        at += size
     }
     .Some(ps)
 }

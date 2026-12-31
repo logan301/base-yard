@@ -1,4 +1,4 @@
-/// Everything drawn as HTML: the belt, the two wheels, the block readout and the menu.
+/// Everything drawn as HTML: the belt, the two wheels, the inventory, the readout and the menu.
 namespace yard
 
 pub const U_BELT: u64 = 0
@@ -6,9 +6,11 @@ pub const U_WHEEL: u64 = 1
 pub const U_INFO: u64 = 2
 pub const U_PANEL: u64 = 3
 pub const U_TOAST: u64 = 4
-pub const U_COUNT: u64 = 5
+pub const U_TABS: u64 = 5
+pub const U_GRID: u64 = 6
+pub const U_COUNT: u64 = 7
 
-pub fn ui_id(i: u64) -> str { match i { 0 => "belt", 1 => "wheel", 2 => "info", 3 => "panel", _ => "toast" } }
+pub fn ui_id(i: u64) -> str { match i { 0 => "belt", 1 => "wheel", 2 => "info", 3 => "panel", 4 => "toast", 5 => "tabs", _ => "grid" } }
 
 fn dp(x: f32) -> str {
     let s = ""
@@ -73,6 +75,11 @@ fn act_tip(a: u32) -> str {
 /// The hammer's choices for a block.
 pub fn acts_for(p: Piece, r: Rules) -> Vec<u32> {
     let o: Vec<u32> = []
+    if !p.is_block() {
+        if r.info[p.kind.to_u64()].turns_after { o.push(5) }
+        o.push(7)
+        return o
+    }
     for g in G_WOOD..GRADES { if g > p.grade { o.push(g) } }
     if r.info[p.kind.to_u64()].turns_after && p.fresh < GRACE { o.push(5) }
     if mirror_of(p.kind) != p.kind && p.age < GRACE { o.push(6) }
@@ -125,40 +132,129 @@ pub fn hammer_wheel(r: Rules, p: Piece, acts: Vec<u32>, sel: u64) -> str {
     wheel(icons, names, sel % acts.len(), act_tip(a), if a <= G_TOP { cost_text(r.info[p.kind.to_u64()].cost, a) } else { "" })
 }
 
-pub fn belt_html(slot: u32) -> str {
+fn tool_pic(i: u32) -> str {
+    match i {
+        0 => "<svg viewBox=\"0 0 100 100\"><g transform=\"rotate(-38 50 50)\"><rect x=\"8\" y=\"30\" width=\"84\" height=\"19\" rx=\"9\" fill=\"#2c5b9c\"/><rect x=\"8\" y=\"50\" width=\"84\" height=\"19\" rx=\"9\" fill=\"#234a84\"/><path d=\"M16 36H84M16 56H84\" stroke=\"#7fa6d8\" stroke-width=\"2.5\"/><ellipse cx=\"90\" cy=\"39\" rx=\"4\" ry=\"9\" fill=\"#d6dde6\"/><ellipse cx=\"90\" cy=\"59\" rx=\"4\" ry=\"9\" fill=\"#c0cad6\"/></g></svg>"
+        1 => "<svg viewBox=\"0 0 100 100\"><g transform=\"rotate(38 50 50)\"><rect x=\"45\" y=\"30\" width=\"10\" height=\"64\" rx=\"3\" fill=\"#5a3320\"/><rect x=\"22\" y=\"8\" width=\"56\" height=\"32\" rx=\"4\" fill=\"#8a6546\"/><path d=\"M26 16H74M25 25H75M27 33H73\" stroke=\"#6b4b31\" stroke-width=\"2.5\"/><rect x=\"44\" y=\"3\" width=\"12\" height=\"7\" fill=\"#5a3320\"/></g></svg>"
+        _ => ""
+    }
+}
+
+pub fn belt_html(g: Game) -> str {
     let o = ""
     for i in 0u32..6 {
-        let pic = match i {
-            0 => "<svg viewBox=\"0 0 100 100\"><g transform=\"rotate(-38 50 50)\"><rect x=\"8\" y=\"30\" width=\"84\" height=\"19\" rx=\"9\" fill=\"#2c5b9c\"/><rect x=\"8\" y=\"50\" width=\"84\" height=\"19\" rx=\"9\" fill=\"#234a84\"/><path d=\"M16 36H84M16 56H84\" stroke=\"#7fa6d8\" stroke-width=\"2.5\"/><ellipse cx=\"90\" cy=\"39\" rx=\"4\" ry=\"9\" fill=\"#d6dde6\"/><ellipse cx=\"90\" cy=\"59\" rx=\"4\" ry=\"9\" fill=\"#c0cad6\"/></g></svg>"
-            1 => "<svg viewBox=\"0 0 100 100\"><g transform=\"rotate(38 50 50)\"><rect x=\"45\" y=\"30\" width=\"10\" height=\"64\" rx=\"3\" fill=\"#5a3320\"/><rect x=\"22\" y=\"8\" width=\"56\" height=\"32\" rx=\"4\" fill=\"#8a6546\"/><path d=\"M26 16H74M25 25H75M27 33H73\" stroke=\"#6b4b31\" stroke-width=\"2.5\"/><rect x=\"44\" y=\"3\" width=\"12\" height=\"7\" fill=\"#5a3320\"/></g></svg>"
-            _ => ""
+        let n = g.belt[i.to_u64()]
+        let on = if i == g.slot { " class=\"on\"" } else { "" }
+        if i > 1 && n == BLOCK {
+            o.push("<button$on data-a=\"slot:$i\" data-slot=\"$i\" aria-label=\"Empty slot\"></button>")
+        } else if i > 1 {
+            let name = g.rules.items[n.to_u64()].name
+            o.push("<button$on data-a=\"slot:$i\" data-slot=\"$i\" draggable=\"true\" data-drag=\"s$i\" title=\"$name\" aria-label=\"$name\"><b class=\"ic ic-$n\"></b></button>")
+        } else {
+            let name = if i == 0 { "Building Plan" } else { "Hammer" }
+            o.push("<button$on data-a=\"slot:$i\" title=\"$name\" aria-label=\"$name\">${tool_pic(i)}</button>")
         }
-        if i > 1 {
-            o.push("<i></i>")
-            continue
-        }
-        let on = if i == slot { " class=\"on\"" } else { "" }
-        let name = if i == 0 { "Building Plan" } else { "Hammer" }
-        o.push("<button$on data-a=\"slot:$i\" aria-label=\"$name\">$pic</button>")
     }
     o
 }
 
-pub fn info_html(p: Piece) -> str {
-    let hp = grade_health(p.grade)
-    "<h4>${kind_name(p.kind)}</h4><div class=\"hp\"><i></i><span>$hp / $hp</span></div><p>${grade_name(p.grade)}<b>${(p.stab * 100.0 + 0.5).to_u32()}% stability</b></p>"
+// ── The inventory ──────────────────────────────────────────────────────
+
+/// What the inventory is showing: the open tab, or everything that matches the search.
+pub fn Game.shown(g: Game) -> Vec<u32> {
+    let o: Vec<u32> = []
+    for n in 0..g.rules.items.len() {
+        let i = g.rules.items[n]
+        let on = if g.find.len() > 0 { i.name.lower().contains(g.find) } else { i.tab == g.tab }
+        if on { o.push(n.to_u32()) }
+    }
+    o
+}
+
+pub fn tabs_html(g: Game) -> str {
+    let o = ""
+    let n: u32 = 0
+    for line in tab_rows().split("\n") {
+        let name = line.trim()
+        if name.len() == 0 { continue }
+        let on = if n == g.tab && g.find.len() == 0 { " class=\"on\"" } else { "" }
+        o.push("<button$on data-a=\"tab:$n\">$name</button>")
+        n += 1
+    }
+    o
+}
+
+pub fn grid_html(g: Game) -> str {
+    let o = ""
+    let list = g.shown()
+    for n in list {
+        let name = g.rules.items[n.to_u64()].name
+        o.push("<button data-a=\"item:$n\" data-over=\"$n\" draggable=\"true\" data-drag=\"i$n\"><b class=\"ic ic-$n\"></b><span>$name</span></button>")
+    }
+    if list.len() == 0 { o.push("<p>Nothing by that name.</p>") }
+    o
+}
+
+/// What is under the crosshair, and what can be done with it.
+pub fn info_html(g: Game) -> str {
+    if g.bag || g.ring { return "" }
+    if g.press {
+        let k = clampf(g.press_t / fmax(0.01, g.rules.info[g.hand().kind.to_u64()].hold), 0.0, 1.0)
+        return "<div class=\"hp\"><i style=\"right:${(100.0 - k * 100.0).to_u32()}%\"></i><span>Building</span></div>"
+    }
+    if !g.hover.ok || g.hover.t > REACH || g.hover.idx >= g.world.ps.len() { return "" }
+    let p = g.world.ps[g.hover.idx]
+    if p.is_block() {
+        if g.slot != 1 { return "" }
+        let hp = grade_health(p.grade)
+        return "<h4>${kind_name(p.kind)}</h4><div class=\"hp\"><i></i><span>$hp / $hp</span></div><p>${grade_name(p.grade)}<b>${(p.stab * 100.0 + 0.5).to_u32()}% Stable</b></p>"
+    }
+    let i = g.rules.items[p.item.to_u64()]
+    let o = ""
+    if g.slot == 1 { o.push("<h4>${i.name}</h4>") }
+    if i.moves > 0 { o.push("<p class=\"do\"><kbd>E</kbd> ${if p.open { "Close" } else { "Open" }}</p>") }
+    if g.can_pick(p) { o.push("<p class=\"do\"><kbd>Hold E</kbd> Pick up</p>") }
+    o
+}
+
+/// "KeyN" as it is printed on the key.
+pub fn key_name(code: str) -> str {
+    if code.starts_with("Key") { return code[3..code.len()].clone() }
+    match code {
+        "ShiftLeft" => "Left Shift", "ShiftRight" => "Right Shift", "ControlRight" => "Right Ctrl", "Backquote" => "`"
+        "BracketLeft" => "[", "BracketRight" => "]", "Semicolon" => ";", "Quote" => "'", "Comma" => ",", "Period" => "."
+        "Slash" => "/", "Backslash" => "\\", "Minus" => "-", "Equal" => "=", "CapsLock" => "Caps Lock", _ => code.clone()
+    }
 }
 
 fn slider(name: str, id: str, lo: u32, hi: u32, v: f32) -> str {
     "<label><span>$name</span><input type=\"range\" min=\"$lo\" max=\"$hi\" value=\"${v.to_u32()}\" data-i=\"$id\"></label>"
 }
 
+fn key_row(g: Game, name: str, which: u32, code: str) -> str {
+    let text = if g.asking == which { "Press a key" } else { key_name(code) }
+    "<div class=\"row\"><span>$name</span><button${if g.asking == which { " class=\"on\"" } else { "" }} data-a=\"ask:$which\">$text</button></div>"
+}
+
 pub fn menu_html(g: Game) -> str {
-    let o = "<div class=\"menu\"><h1>Base Yard</h1><button class=\"go\" data-a=\"play\">${if g.begun { "Keep building" } else { "Build" }}</button>"
-    o.push("<dl><dt><kbd>1</kbd><kbd>2</kbd></dt><dd>Building plan, hammer</dd><dt>Hold right click</dt><dd>Open the wheel, then left click a piece</dd><dt>Left click</dt><dd>Place</dd><dt><kbd>R</kbd></dt><dd>Rotate before placing</dd><dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Move. <kbd>Shift</kbd> run, <kbd>Space</kbd> jump, <kbd>C</kbd> crouch</dd></dl>")
+    let o = "<div class=\"menu\"><h1>Base Yard</h1><button class=\"go\" data-a=\"play\">${if g.begun { "Keep building" } else { "Build" }}</button><div class=\"cols\"><section><h2>Controls</h2>"
+    o.push("<dl><dt><kbd>1</kbd> to <kbd>6</kbd></dt><dd>Plan, hammer, your items</dd><dt><kbd>Tab</kbd></dt><dd>Inventory</dd><dt>Left click</dt><dd>Place, or swing the hammer</dd><dt>Hold right click</dt><dd>Plan or hammer wheel</dd><dt><kbd>R</kbd></dt><dd>Rotate</dd>")
+    o.push("<dt><kbd>${key_name(g.snap_key)}</kbd></dt><dd>Snap to walls (hold). With <kbd>R</kbd>, flip stairs</dd><dt><kbd>E</kbd></dt><dd>Open. Hold to pick up</dd><dt><kbd>${key_name(g.fly_key)}</kbd></dt><dd>Noclip</dd>")
+    o.push("<dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Move. <kbd>Shift</kbd> run, <kbd>Ctrl</kbd> crouch, <kbd>Space</kbd> jump</dd></dl></section><section><h2>Settings</h2>")
+    o.push(key_row(g, "Noclip key", 1, g.fly_key))
+    o.push(key_row(g, "Snapping key", 2, g.snap_key))
+    if g.note.len() > 0 { o.push("<p class=\"note\">${g.note}</p>") }
+    o.push("<div class=\"row\"><span>Snapping</span><div class=\"pick3\">")
+    for i in 0u32..3 { o.push("<button${if g.snap == i { " class=\"on\"" } else { "" }} data-a=\"snap:$i\">${match i { 0 => "Off", 1 => "Simple", _ => "Advanced" }}</button>") }
+    o.push("</div></div>")
     o.push(slider("Mouse", "sens", 10, 300, g.sens))
     o.push(slider("Field of view", "fov", 70, 110, g.fov))
-    o.push(slider("Sound", "vol", 0, 100, g.vol))
+    o.push("<h2>Sound</h2>")
+    for i in 0u64..6 {
+        let name = match i { 0 => "Everything", 1 => "Building", 2 => "Hammer and plan", 3 => "Things breaking", 4 => "Doors and items", _ => "Menus" }
+        o.push(slider(name, "vol$i", 0, 100, g.vols[i]))
+    }
+    o.push("</section></div>")
     if g.world.ps.len() > 0 { o.push("<button class=\"wipe\" data-a=\"wipe\">${if g.sure { "Click again to remove the whole base" } else { "Remove the whole base" }}</button>") }
     o.push("<small>A fan-made practice tool, not made by or linked to Facepunch.</small></div>")
     o

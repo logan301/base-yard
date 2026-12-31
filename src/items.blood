@@ -1,0 +1,540 @@
+/// Every deployable: which profile it places by, its tab, and how it is drawn. Models are simple stand-ins made
+/// for this site; none of the game's own art is used.
+namespace yard
+
+pub const ITEMS: u64 = 508
+
+/// inventory tabs
+pub fn tab_rows() -> str {
+    """
+    Common
+    Doors and walls
+    Storage
+    Crafting
+    Defence
+    Electrical
+    Industrial and water
+    Lights
+    Furniture
+    Signs and frames
+    Farming
+    Decoration
+    """
+}
+
+/// name | profile | tab | shape | colours: surface letter and hex
+pub fn item_rows() -> str {
+    """
+    cupboard.tool|Tool Cupboard|22|0|tc|w7a5c3c w5d452c m8a8a84
+    box.wooden.large|Large Wood Box|23|0|crate|w8c6a44 w6b4e30 m6e6c66
+    box.wooden|Wood Storage Box|24|0|crate|w8c6a44 w6b4e30 m6e6c66
+    furnace|Furnace|25|0|furnace|s8d8578 s5e584e lff7a22
+    door.hinged.wood|Wooden Door|26|0|door_wood|w85633f w5d432a m55524c
+    door.hinged.metal|Sheet Metal Door|27|0|door_metal|m7d7f7e m5b5d5c m3c3d3d
+    door.hinged.toptier|Armored Door|28|0|door_top|m4e5355 m34383a m8a2f22
+    wall.frame.garagedoor|Garage Door|29|0|garage|m84867f m5c5e59 m3c3d3a
+    door.double.hinged.wood|Wood Double Door|30|0|ddoor|w85633f w5d432a m55524c
+    door.double.hinged.metal|Sheet Metal Double Door|31|0|ddoor|m7d7f7e m5b5d5c m3c3d3d
+    door.double.hinged.toptier|Armored Double Door|32|0|ddoor|m4e5355 m34383a m8a2f22
+    floor.ladder.hatch|Ladder Hatch|33|0|hatch|m7a7b78 m55564f w6b4e30
+    floor.ladder.hatch.toptier|Armored Ladder Hatch|34|0|hatch|m4e5355 m34383a m8a2f22
+    floor.triangle.ladder.hatch|Triangle Ladder Hatch|35|0|hatch3|m7a7b78 m55564f w6b4e30
+    floor.triangle.ladder.hatch.toptier|Armored Triangle Ladder Hatch|36|0|hatch3|m4e5355 m34383a m8a2f22
+    lock.code|Code Lock|37|0|codelock|m6d6f70 lb8e070 m2c2d2e
+    lock.key|Key Lock|37|0|keylock|m9a8a5a m5c5136 m2c2d2e
+    bed|Bed|38|0|bed|w6d4f32 fb9b2a0 f6c7a86
+    sleepingbag|Sleeping Bag|39|0|bag|f7b6040 f5b452d f9a8260
+    locker|Locker|40|0|locker|m5e6a62 m444d47 m2f3531
+    workbench1|Workbench Level 1|41|0|bench1|w8a6843 m6d6c67 m8f3b2b
+    workbench2|Workbench Level 2|42|0|bench2|w7c5e3d m5f6a72 m3f4b55
+    workbench3|Workbench Level 3|43|0|bench3|m6a6f73 m3f4549 lff9b3a
+    autoturret|Auto Turret|44|0|turret|m6f746c m4c504a m2b2d2a
+    wall.window.bars.wood|Wooden Window Bars|45|0|bars|w7d5e3c w5d452c
+    wall.window.bars.metal|Metal Window Bars|46|0|bars|m7a7c7c m565858
+    wall.window.bars.toptier|Reinforced Glass Window|47|0|bars|m4a4e50 m34383a
+    wall.external.high|High External Wooden Wall|48|0|hwall_wood|w75583a w564028 m6e6c66
+    wall.external.high.stone|High External Stone Wall|49|0|hwall_stone|s8b857a s6d675d m6e6c66
+    gates.external.high.wood|High External Wooden Gate|50|0|hgate|w75583a w564028 m6e6c66
+    gates.external.high.stone|High External Stone Gate|51|0|hgate|s8b857a s6d675d m5c5e59
+    ladder.wooden.wall|Wooden Ladder|52|0|ladder|w8a6843 w6b4e30
+    door.double.hinged.bardoors|Wooden Frontier Bar Doors|53|1|ddoor_bar|w7b4a2c w58331e m8a7440
+    door.double.hinged.metal.founders|Founders Sheet Metal Double Door|31|1|ddoor|m5b6b7a m3f4a55 m2f343a
+    medieval.door.double.hinged.metal|Medieval Sheet Metal Double Door|54|1|ddoor|m6e6a62 w5a4129 m3d3a35
+    door.hinged.metal.founders|Founders Sheet Metal Door|27|1|door_metal|m5b6b7a m3f4a55 m2f343a
+    door.hinged.industrial.a|Industrial Door|55|1|door_metal|m8a7f4a m5e5730 m3c3a2c
+    hazmat.door.hinged.metal|Hazmat Sheet Metal Door|27|1|door_metal|mb0a03a m7a6e28 m3a382c
+    medieval.door.hinged.metal|Medieval Sheet Metal Door|56|1|door_metal|m6e6a62 w5a4129 m3d3a35
+    factorydoor|Factory Door|55|1|door_metal|m68757a m48545a m30383c
+    industrial.garagedoor|Industrial Garage Door|29|1|garage|m9a7a34 m6a5526 m3c372c
+    door.closer|Door Closer|57|1|closer|m7d7f7e m4e5050
+    wall.frame.cell|Prison Cell Wall|58|1|cell|m63676a m45494c
+    wall.frame.cell.gate|Prison Cell Gate|59|1|cellgate|m63676a m45494c m2f3234
+    wall.frame.fence|Chainlink Fence|60|1|fence|m83857f n8a8c86
+    wall.frame.fence.gate|Chainlink Fence Gate|61|1|fencegate|m83857f n8a8c86 m4e504c
+    wall.frame.netting|Netting|62|1|netting|w6b4e30 n8c7a58
+    wall.frame.shopfront|Shop Front|63|1|shopwood|w85633f w5d432a g9fb8bd
+    wall.frame.shopfront.metal|Metal Shop Front|64|1|shopmetal|m72787c m4c5256 g9fb8bd
+    wall.frame.lunar2025_a|Lunar Wall Frame Inlay A|65|1|inlay|w7d2a20 w4a1b14 fd0a25a
+    wall.frame.lunar2025_b|Lunar Wall Frame Inlay B|65|1|inlay|w2e2a28 w1d1a19 fb8923c
+    wall.frame.lunar2025_c|Lunar Wall Frame Inlay C|65|1|inlay|w5b3a22 w3a2416 fe0d2b0
+    floor.grill|Floor grill|66|1|grill|m6a6c69 n6a6c69
+    floor.triangle.grill|Floor triangle grill|67|1|grill3|m6a6c69 n6a6c69
+    wall.window.glass.reinforced|Strengthened Glass Window|68|1|glass|m6a6f72 g9fc4cc
+    window.paintable|Paintable Window|69|1|glass|w8a6843 gc9d6d2
+    shutter.metal.embrasure.a|Metal horizontal embrasure|70|1|embrA|m6f7170 m4d4f4e
+    shutter.metal.embrasure.b|Metal Vertical embrasure|71|1|embrB|m6f7170 m4d4f4e
+    shutter.wood.a|Wood Shutters|72|1|shutter|w7d5e3c w5d452c
+    wall.external.high.adobe|High External Adobe Wall|73|1|hwall_stone|pc79a6b pa67b50 w6b4e30
+    wall.external.high.ice|High Ice Wall|74|1|hwall_ice|gb5d6e2 s9fc0cd m8fb0bd
+    wall.external.high.legacy|High External Legacy Wall|75|1|hwall_stone|s6f7168 s55574f m4c4e49
+    gates.external.high.adobe|High External Adobe Gate|76|1|hgate|pc79a6b pa67b50 w6b4e30
+    gates.external.high.legacy|High External Legacy Gate|77|1|hgate|s6f7168 s55574f m4c4e49
+    wall.animal.fence|Animal Fence|78|1|rail|w8a6843 w6b4e30
+    wall.animal.fence.gate|Animal Fence Gate|79|1|railgate|w8a6843 w6b4e30
+    wall.graveyard.fence|Graveyard Fence|80|1|gravefence|m3d3f42 s6f6c66
+    elevator|Elevator|81|1|elevator|m7d7f7e m55575a lffd58a
+    watchtower.wood|Watch Tower|82|1|tower|w7d5e3c w5d452c w8c6a44
+    legacy.shelter.wood|Legacy Wood Shelter|83|1|shelter|w7d5e3c w5d452c w8c6a44
+    cupboard.tool.retro|Retro Tool Cupboard|84|2|retrotc|m9a9588 m5f5c54 l7fd07a
+    cupboard.tool.shockbyte|Shockbyte Tool Cupboard|85|2|retrotc|m2f4a66 m22303f l55b4ff
+    component.box.ammo.large|Ammo Storage Box|86|2|crate|m5c6a4a m444f38 mb9a13a
+    component.box.armor.large|Armor Storage Box|87|2|crate|m6b6f73 m4c5054 m2f3234
+    component.box.charcoal.large|Charcoal Storage Box|88|2|crate|w4a4540 w2f2c29 m6e6c66
+    component.box.clothing.large|Clothing Storage Box|89|2|crate|w6b5a7a w4d4058 m8a8a84
+    component.box.comps.large|Comps Storage Box|90|2|crate|m7a6a4a m584c36 m9a9a94
+    component.box.explosives.large|Explosives Storage Box|91|2|crate|m8a3a2a m5e281d m2f3234
+    component.box.food.large|Food Storage Box|92|2|crate|w7a8a4a w56613a m8a8a84
+    component.box.guns.large|Guns Storage Box|93|2|crate|m4a5250 m343a39 m8a8a84
+    component.box.meds.large|Meds Storage Box|88|2|crate|pc9ccc8 p8f9490 m9c2f26
+    component.box.metal.large|Metal Storage Box|90|2|crate|m84888a m5e6163 m3c3e3f
+    component.box.ore.large|Ore Storage Box|90|2|crate|w6d5f50 w4d4339 m8a8a84
+    component.box.scrap.large|Scrap Storage Box|94|2|crate|m9a7a34 m6a5526 m3c372c
+    component.box.stone.large|Stone Storage Box|95|2|crate|s8d877c s67625a m6e6c66
+    component.box.sulfur.large|Sulfur Storage Box|96|2|crate|pb8a23c p81722b m6e6c66
+    component.box.tools.large|Tools Storage Box|97|2|crate|m9a4a2a m6a3520 m3c3e3f
+    component.box.wood.large|Wood Storage Box (large)|88|2|crate|w8a6a40 w5f482c m6e6c66
+    box.hazmat.large|Hazmat Large Wood Box|98|2|crate|mb0a03a m3a382c m2f3234
+    medieval.box.wooden.large|Medieval Large Wood Box|99|2|crate|m6e6a62 w5a4129 m8a7440
+    pilot.hazmat.box.wooden|Flight Recorder Box|100|2|crate|m6a7a86 m46525c mc07a2c
+    storage_barrel_a|Unused Storage Barrel Vertical|101|2|barrelv|p5f6d72 m3f484c
+    storage_barrel_b|Storage Barrel Vertical|102|2|barrelv|p7a3a2c m4e2a22
+    storage_barrel_c|Storage Barrel Horizontal|103|2|barrelh|p55694a m39472f
+    industrial.storage.vertical|Industrial Storage Vertical Barrel|104|2|barrelv|m6a7072 mb0702c
+    industrial.storage.horizontal|Industrial Storage Horizontal Barrel|105|2|barrelh|m6a7072 mb0702c
+    krieg.storage.vertical|Krieg Storage Barrel|106|2|barrelv|m3a3c3c m8a2f22
+    krieg.storage.horizontal|Krieg Storage Crates|107|2|barrelh|m3a3c3c m8a2f22
+    abyss.barrel.vertical|Abyss Vertical Storage Tank|108|2|barrelv|p2f5a66 m1f3a44
+    abyss.barrel.horizontal|Abyss Horizontal Storage Tank|109|2|barrelh|p2f5a66 m1f3a44
+    bamboo.barrel|Bamboo Barrel|110|2|barrelv|wb09a5a w7d6c3c
+    wicker.barrel|Wicker Barrel|111|2|barrelh|wa98a58 w7a623c
+    shelves|Salvaged Shelves|112|2|shelf|w8a6843 w6b4e30
+    salvaged.bamboo.shelves|Bamboo Salvaged Shelves|112|2|shelf|w9a8a52 wb09a5a
+    salvaged.industrial.shelves|Salvaged Industrial Shelves|112|2|shelf|m6a6c69 m84867f
+    half.bamboo.shelves|Half Height Bamboo Shelves|113|2|halfshelf|w9a8a52 wb09a5a
+    halfheight.industrial.shelves|Half Height Industrial Shelves|113|2|halfshelf|m6a6c69 m84867f
+    single.shallow.wall.shelves|Bamboo Wall Shelves|114|2|wallshelf|w9a8a52 wb09a5a
+    wall.shallow.industrial.shelves|Industrial Wall Shelves|115|2|wallshelf|m6a6c69 m84867f
+    coffin.storage|Coffin|116|2|coffin|w4a3322 w33231a m8a7440
+    fridge|Fridge|117|2|fridge|pd8d6ca pb0aea2 m7a7b78
+    minifridge|Mini Fridge|118|2|fridge|pc94a3a pdad6c8 m7a7b78
+    gamesroom.minifridge|Bar Games Minifridge|118|2|fridge|p2f4a7a pdad6c8 m7a7b78
+    dropbox|Drop Box|119|2|dropbox|m6d6f70 m4a4c4d
+    mailbox|Mail Box|120|2|mailbox|p3a5a8a w6b4e30 m9a3a2a
+    vending.machine|Vending Machine|121|2|vending|m5f7a5a m3c4a3a g9fb8bd
+    stash.small|Small Stash|122|2|stash|f6b5a3e f54462f
+    gunrack.horizontal|Horizontal Weapon Rack|123|2|rack|w7d5e3c w5d452c
+    gunrack_tall.horizontal|Tall Weapon Rack|124|2|rack|w7d5e3c w5d452c
+    gunrack_wide.horizontal|Wide Weapon Rack|125|2|rack|w7d5e3c w5d452c
+    gunrack.single.1.horizontal|Frontier Bolts Single Item Rack|126|2|rackS|w7d5e3c w5d452c
+    gunrack.single.2.horizontal|Frontier Horseshoe Single Item Rack|127|2|rackS|w7d5e3c w5d452c
+    gunrack.single.3.horizontal|Frontier Horns Single Item Rack|128|2|rackS|w7d5e3c w5d452c
+    gunrack_stand|Weapon Rack Stand|129|2|rackT|w7d5e3c w5d452c
+    torchholder|Torch Holder|130|2|torchh|m55524c w6b4e30
+    storage.monitor|Storage Monitor|131|2|monitor|m4c5054 l7fd07a
+    hopper|Hopper|132|2|hopper|m9a7a34 m5c5e59
+    iotable|Engineering Workbench|133|3|bench1|m7a7f78 m55594f lffb050
+    legacyfurnace|Legacy Furnace|134|3|furnace|m8a7a62 m5e5344 lff7a22
+    furnace.large|Large Furnace|135|3|bigfurnace|s8d8578 s5e584e lff7a22
+    industrial.furnace.large|Large Industrial Furnace|135|3|bigfurnace|m7d7f7e m55575a lff7a22
+    small.oil.refinery|Small Oil Refinery|136|3|refinery|m7a6a52 m55483a lff7a22
+    campfire|Camp Fire|137|3|campfire|w5d432a s6f6c66 lff8a2a
+    skull_fire_pit|Skull Fire Pit|138|3|campfire|s8d8578 s5e584e lff8a2a
+    bbq|Barbeque|139|3|bbq|m3c3e3f m6a6c69 lff6a1a
+    hobobarrel|Hobo Barrel|140|3|hobo|m6a4a32 m463122 lff7a22
+    fireplace.stone|Stone Fireplace|141|3|fireplace|s8d877c s67625a lff7a22
+    cursedcauldron|Cursed Cauldron|142|3|cauldron|m2f3231 w5d432a l6adf3a
+    mixingtable|Mixing Table|143|3|mixing|w8a6843 w6b4e30 g7fb0a0
+    research.table|Research Table|144|3|research|w7c5e3d m5f6a72 g9fc4cc
+    box.repair.bench|Repair Bench|145|3|repair|w8a6843 m6d6c67 m8f3b2b
+    cookingworkbench|Cooking Workbench|146|3|cooking|w8a6843 m6d6c67 pc9ccc8
+    frankensteintable|Frankenstein Table|147|3|frank|m6d7070 m484b4b l6adf3a
+    modularcarlift|Modular Car Lift|148|3|carlift|mb0902c m4e504c
+    composter|Composter|149|3|composter|w7d5e3c w5d452c e5a7a34
+    water.purifier|Water Purifier|150|3|quarrypurifier|m6a7a86 m46525c g7fb0c8
+    industrial.autoturret|Industrial Auto Turret|44|4|turret|mb0702c m4c504a m2b2d2a
+    guntrap|Shotgun Trap|151|4|shotgun|m6d6f70 w7d5e3c m2b2d2a
+    gamesroom.shotgun.trap|Bar Games Shotgun Trap|151|4|shotgun|p2f4a7a w4a2a1a m2b2d2a
+    flameturret|Flame Turret|152|4|flame|m6f746c m9a3a2a lff7a22
+    samsite|SAM Site|153|4|sam|m66705c m464d40 m2b2d2a
+    trap.bear|Snap Trap|154|4|beartrap|m63676a m45494c
+    trap.landmine|Homemade Landmine|155|4|landmine|m5c6a4a m3a4430 m9a3a2a
+    spikes.floor|Wooden Floor Spikes|156|4|floorspikes|w8a6843 w6b4e30
+    spikes.trap|Small Spike Trap|157|4|woodspike|w8a6843 w6b4e30
+    electric.teslacoil|Tesla Coil|158|4|tesla|m6d6f70 mb87a3a l7fc8ff
+    barricade.concrete|Concrete Barricade|159|4|bar_conc|sa29d92 s7f7b72
+    barricade.metal|Metal Barricade|160|4|bar_metal|m7a5a42 m55575a w6b4e30
+    barricade.sandbags|Sandbag Barricade|161|4|bar_sand|f9a8a64 f84754f
+    barricade.sandbags.three.quarter|Three Quarter Sandbag Barricade|162|4|bar_sand|f9a8a64 f84754f
+    barricade.sandbags.half|Half Sandbag Barricade|161|4|bar_sand|f9a8a64 f84754f
+    barricade.sandbags.pillbox|Sandbag Pillbox|163|4|bar_pill|f9a8a64 f84754f
+    barricade.stone|Stone Barricade|164|4|bar_stone|s8d877c s67625a
+    barricade.wood|Wooden Barricade|165|4|bar_wood|w8a6843 w6b4e30
+    barricade.wood.cover|Wooden Barricade Cover|166|4|bar_cover|w8a6843 w6b4e30
+    barricade.woodwire|Barbed Wooden Barricade|167|4|bar_wire|w8a6843 w6b4e30 n8a8c86
+    barricade.medieval|Medieval Barricade|168|4|bar_med|w6d4f32 w4d3722 m6e6c66
+    tincan.alarm|Tin Can Alarm|169|4|tincan|m9a9a94 w6b4e30
+    smart.alarm|Smart Alarm|170|4|smartalarm|m4c5054 l7fd07a m2b2d2a
+    cctv.camera|CCTV Camera|171|4|cctv|pb9bab6 m2b2d2a
+    ptz.cctv.camera|PTZ CCTV Camera|172|4|ptz|pb9bab6 m2b2d2a
+    searchlight|Search Light|173|4|searchlight|m66705c m2b2d2a lfff0c0
+    target.reactive|Reactive Target|174|4|target|w9a7a50 p9a2f26 m55524c
+    paintabletarget.reactive|Paintable Reactive Target|175|4|target|w9a7a50 p2f4a7a m55524c
+    electric.splitter|Splitter|176|5|splitter|m5f7a8a m3c4e5a l7fd07a
+    electrical.branch|Electrical Branch|177|5|branch|m5f7a8a m3c4e5a l7fd07a
+    electrical.combiner|Root Combiner|177|5|branch|m8a6a3a m5a4526 l7fd07a
+    electrical.memorycell|Memory Cell|178|5|branch|m6a5a8a m443a5a l7fd07a
+    electric.blocker|Blocker|177|5|branch|m9a3a2a m62251b l7fd07a
+    electric.random.switch|RAND Switch|177|5|branch|m3a7a5a m264f3a l7fd07a
+    electric.andswitch|AND Switch|179|5|branch|m5a6a7a m3a4550 le0a040
+    electric.orswitch|OR Switch|180|5|branch|m7a5a6a m503a45 le0a040
+    electric.xorswitch|XOR Switch|181|5|branch|m5a7a6a m3a5045 le0a040
+    electric.timer|Timer|182|5|timer|m5f7a8a m3c4e5a pd8d6ca
+    electric.counter|Counter|183|5|counter|m2b2d2a m4c5054 lff5030
+    electric.switch|Switch|184|5|switch|m6d6f70 m3c3d3d m9a3a2a
+    smart.switch|Smart Switch|185|5|switch|m5a6a8a m3a4560 l7fd07a
+    electric.button|Button|186|5|button|m6d6f70 m3c3d3d m9a3a2a
+    electric.pressurepad|Pressure Pad|187|5|pressure|m6d6f70 mb0902c
+    electric.hbhfsensor|HBHF Sensor|188|5|hbhf|pb9bab6 m2b2d2a
+    electric.laserdetector|Laser Detector|189|5|laser|m4c5054 lff3020
+    electric.seismicsensor|Seismic Sensor|190|5|seismic|m9a7a34 m4c5054
+    electric.battery.rechargable.small|Small Rechargeable Battery|191|5|batteryS|m3a5a7a m2b2d2a mb0902c
+    electric.battery.rechargable.medium|Medium Rechargeable Battery|192|5|batteryM|m3a5a7a m2b2d2a mb0902c
+    electric.battery.rechargable.large|Large Rechargeable Battery|193|5|batteryL|m3a5a7a m2b2d2a mb0902c
+    electric.solarpanel.large|Large Solar Panel|194|5|solar|p1f2f5a m8a8c8a
+    generator.wind.scrap|Wind Turbine|195|5|windmill|w8a6843 m7a5a42 m6a6c69
+    electric.fuelgenerator.small|Small Generator|196|5|genfuel|mb0702c m2b2d2a
+    electric.generator.small|Test Generator|197|5|gentest|m9a3a2a m2b2d2a
+    generator.biofuel|Biofuel Generator|198|5|genbio|m5c6a4a m2b2d2a
+    generator.water|Water Wheel|199|5|waterwheel|w8a6843 w6b4e30
+    electric.rf.broadcaster|RF Broadcaster|200|5|rfb|m4c5054 lff5030
+    electric.rf.receiver|RF Receiver|201|5|rfr|m4c5054 l7fd07a
+    electric.audioalarm|Audio Alarm|202|5|alarm|p9a2f26 m2b2d2a
+    electric.sirenlight|Siren Light|203|5|siren|m2b2d2a lff3020
+    electric.doorcontroller|Door Controller|204|5|doorctl|m6d6f70 lffb030
+    electric.igniter|Igniter|205|5|igniter|m6d6f70 lff7a22
+    electric.heater|Electric Heater|206|5|heater|m8a8c8a lff6a2a
+    electric.sprinkler|Sprinkler|207|5|sprinkler|m8a8c8a m3a5a7a
+    electric.furnace|Electric Furnace|208|5|efurnace|m8a8c8a m5c5e59 lff7a22
+    industrial.electric.furnace|Industrial Electric Furnace|208|5|efurnace|mb0702c m5c5e59 lff7a22
+    electric.digitalclock|Digital Clock|209|5|clock|m2b2d2a lff3020
+    electric.wallcabinet|Wall Cabinet|210|5|wallcab|m7a7f78 m4e504c m9a3a2a
+    electric.cabletunnel|Cable Tunnel|211|5|tunnel|m55575a m2b2d2a
+    computerstation|Computer Station|212|5|computer|m5c5e59 m2b2d2a l5a9ad0
+    telephone|Telephone|213|5|phone|p9a2f26 m2b2d2a
+    command.block|Command Block|214|5|command|m3a5a7a m2b2d2a lffb030
+    industrial.conveyor|Industrial Conveyor|215|6|conveyor|mb0902c m2b2d2a
+    industrial.splitter|Industrial Splitter|216|6|indbox|mb0902c m2b2d2a
+    industrial.combiner|Industrial Combiner|217|6|indbox|m8a8c8a mb0902c
+    industrial.crafter|Industrial Crafter|218|6|crafter|mb0902c m4c5054
+    storageadaptor|Storage Adaptor|219|6|adaptor|mb0902c m2b2d2a
+    water.catcher.small|Small Water Catcher|220|6|catcherS|w8a6843 f4a6a7a m8a8c8a
+    water.catcher.large|Large Water Catcher|221|6|catcherL|w8a6843 f4a6a7a m8a8c8a
+    water.barrel|Water Barrel|222|6|waterbarrel|p3a5a7a w6b4e30
+    powered.water.purifier|Powered Water Purifier|223|6|powerpur|m8a8c8a p3a5a7a
+    fluid.combiner|Fluid Combiner|224|6|pipebox|m8a8c8a m3a5a7a
+    fluid.splitter|Fluid Splitter|225|6|pipebox|m8a8c8a m3a5a7a
+    fluid.switch|Fluid Switch & Pump|226|6|pipesw|m8a8c8a m3a5a7a m9a3a2a
+    ceilinglight|Ceiling Light|227|7|ceilamp|m55575a lffe0a0
+    lantern|Lantern|228|7|lantern|m6d5a32 lffc060
+    tunalight|Tuna Can Lamp|229|7|tuna|m8a8c8a lffb050
+    tunalight.skull|Skull Wall Lamp|230|7|tuna|pd8d2bc lffb050
+    electric.tablelight|Electric Table Lamp|231|7|tablelamp|w6b4e30 lffe0b0
+    electric.simplelight|Simple Light|232|7|lampwall|m55575a lffe0a0
+    electric.flasherlight|Flasher Light|233|7|flasher|m2b2d2a lffb030
+    electric.fluorescentlight|Fluorescent Light|234|7|fluor|pd8d6ca le8f4ff
+    electric.fluorescentlight.ceiling|Ceiling Fluorescent Light|235|7|fluorc|pd8d6ca le8f4ff
+    electric.chandelier|Chandelier|236|7|chand|m8a7440 lffe0a0
+    electric.spotlight|Spot Light|237|7|spot|m2b2d2a lfff0c0
+    electric.spotlight.tripod|Tripod Spot Light|238|7|spotT|m2b2d2a lfff0c0
+    industrial.wall.light|Industrial Wall Light|239|7|indlight|m55575a lffe0a0
+    industrial.wall.light.blue|Blue Industrial Wall Light|239|7|indlight|m55575a l5a9aff
+    industrial.wall.light.green|Green Industrial Wall Light|239|7|indlight|m55575a l5adf6a
+    industrial.wall.light.red|Red Industrial Wall Light|239|7|indlight|m55575a lff4a3a
+    strobelight|Strobe Light|240|7|strobe|m2b2d2a lffffff
+    soundlight|Sound Light|241|7|soundl|m2b2d2a l5ad0ff
+    laserlight|Laser Light|242|7|laserl|m2b2d2a lff3a3a
+    electric.bulbstringlights|Bulb String Lights|243|7|bulb|m2f4a2f lffd070
+    electric.fairylights|Fairy Lights|243|7|bulb|m2f4a2f lffb0e0
+    xmas.lightstring.advanced|Deluxe Christmas Lights|244|7|bulb|m2f4a2f l7fd07a
+    halloween.string.lights|Halloween String Lights|245|7|stringl|m2f4a2f lffb030
+    xmas.lightstring|Christmas Lights|246|7|stringl|m2f4a2f lff5a3a
+    chineselantern|Chinese Lantern|247|7|paperl|fc93a2a m8a7440
+    chineselanternwhite|Chinese Lantern White|247|7|paperl|fe0dcd0 m8a7440
+    largecandles|Large Candle Set|248|7|candles|pe0d6b8 lffc060
+    smallcandles|Small Candle Set|249|7|candles|pe0d6b8 lffc060
+    jackolantern.angry|Jack O Lantern Angry|250|7|jacko|pd87a22 lffc040 e5a7a34
+    jackolantern.happy|Jack O Lantern Happy|251|7|jacko|pd87a22 lffc040 e5a7a34
+    carvable.pumpkin|Carvable Pumpkin|252|7|jacko|pd87a22 p2f2418 e5a7a34
+    discoball|Disco Ball|253|7|discob|m9aa4b0 m2b2d2a
+    discofloor|Disco Floor|254|7|discof|p2b2d2a lb050e0
+    discofloor.largetiles|Disco Floor (large tiles)|255|7|discof|p2b2d2a l50b0e0
+    table|Table|256|8|table|w8a6843 w6b4e30
+    chair|Chair|257|8|chair|w8a6843 w6b4e30 f7a3a2c
+    sofa|Sofa|258|8|sofa|f7a3a2c w5d452c f8a4a38
+    sofa.pattern|Sofa - Pattern|258|8|sofa|f3a5a7a w5d452c fb08a50
+    twitchrivals2025sofa|Twitch Rivals 2025 Sofa|258|8|sofa|f6a3a8a m2b2d2a f8a5aaa
+    rug|Rug|259|8|rug|f7a3a2c fb08a50
+    rug.bear|Bear Skin Rug|260|8|bearrug|f5b4028 f3a2818
+    rockingchair|Rocking Chair|261|8|rocking|w8a6843 w6b4e30 f7a3a2c
+    rockingchair.rockingchair2|Teal Rocking Chair|261|8|rocking|w5d3a24 w3f2717 f3a5a4a
+    rockingchair.rockingchair3|Green Rocking Chair|261|8|rocking|pd8d2bc p9a9688 f6a3a3a
+    bar.stool.wood|Wooden Bar Stool|262|8|stool|w8a6843 w5d452c f7a3a2c
+    bar.stool.metal|Metal Bar Stool|263|8|stool|m8a8c8a m55575a f2b2d2a
+    beanbagseatfabric|Fabric Beanbag Seat|264|8|beanbag|f3a5a7a f2c465f
+    beanbagseatleather|Leather Beanbag Seat|265|8|beanbag|f4a3222 f38261a
+    chair.icethrone|Ice Throne|266|8|throne|gb5d6e2 s9fc0cd fdce8ec
+    chair.ejector.seat|Salvaged Ejector Seat|267|8|throne|m55575a m3c3e3f f7a3a2c
+    secretlabchair|Secretlab Chair|268|8|labchair|m8a8c8a m55575a f2f3a34
+    tattoochair|Tattoo Chair|269|8|labchair|m55575a m3c3e3f f2b2422
+    twitchrivals2023desk|Twitch Rivals Desk|270|8|desk|w5d452c m2b2d2a l8a5ae0
+    clantable|Clan Table|271|8|clantable|w6b4e30 f3a4a3a m8a7440
+    piano|Wheelbarrow Piano|272|8|piano|w2a201a pd8d6ca m8a7440
+    drumkit|Junkyard Drum Kit|273|8|drum|p7a2a22 pd8d6ca m8a7440
+    xylophone|Xylobone|274|8|xylo|w6b4e30 pd0a040 p3a7aa0
+    microphonestand|Microphone Stand|275|8|mic|m2b2d2a m8a8c8a
+    mannequin|Clothing Mannequin|276|8|mannequin|pc8b89a w5d452c
+    easel|Portable Easel|277|8|easel|w8a6843 w6b4e30
+    arcade.machine.chippy|Chippy Arcade Game|278|8|arcade|p2f3a6a m2b2d2a l60c0e0
+    jukebox|Jukebox|279|8|jukebox|p7a2a22 m8a7440 lffc060
+    pooltable|Pool Table|280|8|pool|w5d3a24 f2f6a4a w3f2717
+    dartboard|Dart Board|281|8|dart|w5d452c p9a2f26 pd8d6ca
+    boombox|Boom Box|282|8|boombox|m3c3e3f m8a8c8a
+    connected.speaker|Connected Speaker|283|8|speaker|m2b2d2a m55575a
+    spinner.wheel|Spinning Wheel|284|8|spinner|w8a6843 p9a2f26 pd0a040
+    abovegroundpool|Above Ground Pool|285|8|poola|p3a7aa0 pd8d6ca g60b0d0
+    paddlingpool|Paddling Pool|286|8|paddle|p3a8ab0 pe0d060 g60b0d0
+    beachchair|Beach Chair|287|8|bchair|w8a6843 f3a7aa0
+    beachtable|Beach Table|288|8|btable|w8a6843 w6b4e30
+    beachtowel|Beach Towel|289|8|btowel|fd8d6ca fc94a3a
+    beachparasol|Beach Parasol|290|8|parasol|fc94a3a pd8d6ca
+    sign.wooden.small|Small Wooden Sign|291|9|sign|w8a6843 w9c7a50
+    sign.wooden.medium|Medium Wooden Sign|292|9|sign|w8a6843 w9c7a50
+    sign.wooden.large|Large Wooden Sign|293|9|sign|w8a6843 w9c7a50
+    sign.wooden.huge|Huge Wooden Sign|294|9|sign|w8a6843 w9c7a50
+    sign.post.single|Single Sign Post|295|9|signpost|w6b4e30 w9c7a50
+    sign.post.double|Double Sign Post|296|9|signpost2|w6b4e30 w9c7a50
+    sign.post.town|One Sided Town Sign Post|297|9|signtown|w6b4e30 w9c7a50
+    sign.post.town.roof|Two Sided Town Sign Post|298|9|signroof|w6b4e30 w9c7a50
+    sign.hanging|Two Sided Hanging Sign|299|9|signhang|w6b4e30 w9c7a50
+    sign.hanging.ornate|Two Sided Ornate Hanging Sign|300|9|signorn|m3c3e3f w9c7a50
+    sign.hanging.banner.large|Large Banner Hanging|301|9|bannerh|w6b4e30 fc9bda0
+    sign.pole.banner.large|Large Banner on pole|302|9|bannerp|w6b4e30 fc9bda0
+    sign.pictureframe.landscape|Landscape Picture Frame|303|9|frame|w5d3a24 pd8d2c0
+    sign.pictureframe.portrait|Portrait Picture Frame|304|9|frame|w5d3a24 pd8d2c0
+    sign.pictureframe.tall|Tall Picture Frame|305|9|frame|w5d3a24 pd8d2c0
+    sign.pictureframe.xl|XL Picture Frame|306|9|frame|w5d3a24 pd8d2c0
+    sign.pictureframe.xxl|XXL Picture Frame|307|9|frame|w5d3a24 pd8d2c0
+    sign.artistcanvas.xs|Artist Canvas Small|308|9|frame|w9c7a50 fe0dccc
+    sign.artistcanvas.s|Artist Canvas Medium|309|9|frame|w9c7a50 fe0dccc
+    sign.artistcanvas.m|Artist Canvas Large|310|9|frame|w9c7a50 fe0dccc
+    sign.artistcanvas.l|Artist Canvas Standing|311|9|frame|w9c7a50 fe0dccc
+    sign.artistcanvas.xl|Artist Canvas XL|312|9|frame|w9c7a50 fe0dccc
+    sign.artistcanvas.xxl|Artist Canvas XXL|313|9|frame|w9c7a50 fe0dccc
+    photoframe.landscape|Landscape Photo Frame|314|9|frame|p2b2d2a pd8d2c0
+    photoframe.portrait|Portrait Photo Frame|315|9|frame|p2b2d2a pd8d2c0
+    photoframe.large|Large Photo Frame|316|9|frame|p2b2d2a pd8d2c0
+    goldframe.small|Ornate Frame Small|317|9|frame|mb08a3a pd8d2c0
+    goldframe.medium|Ornate Frame Medium|318|9|frame|mb08a3a pd8d2c0
+    goldframe.large|Ornate Frame large|319|9|frame|mb08a3a pd8d2c0
+    goldframe.xl|Ornate Frame XL|320|9|frame|mb08a3a pd8d2c0
+    goldframe.xxl|Ornate Frame XXL|321|9|frame|mb08a3a pd8d2c0
+    goldframe.standing|Ornate Frame Standing|322|9|framest|mb08a3a pd8d2c0
+    scrapframe.small|Shutter Frame Small|323|9|frame|m7a5a42 pd8d2c0
+    scrapframe.medium|Shutter Frame Medium|324|9|frame|m7a5a42 pd8d2c0
+    scrapframe.large|Shutter Frame large|325|9|frame|m7a5a42 pd8d2c0
+    scrapframe.xl|Shutter Frame XL|326|9|frame|m7a5a42 pd8d2c0
+    scrapframe.xxl|Shutter Frame XXL|327|9|frame|m7a5a42 pd8d2c0
+    scrapframe.standing|Shutter Frame Standing|328|9|framest|m7a5a42 pd8d2c0
+    woodframe.small|Wood Frame Small|329|9|frame|w8a6843 pd8d2c0
+    woodframe.medium|Wood Frame Medium|330|9|frame|w8a6843 pd8d2c0
+    woodframe.large|Wood Frame Large|331|9|frame|w8a6843 pd8d2c0
+    woodframe.standing|Wood Frame Standing|332|9|framest|w8a6843 pd8d2c0
+    lightupframe.small|Light-Up Frame Small|333|9|frame|lffe0a0 pd8d2c0
+    lightupframe.medium|Light-Up Frame Medium|334|9|frame|lffe0a0 pd8d2c0
+    lightup.large|Light-Up Frame Large|335|9|frame|lffe0a0 pd8d2c0
+    lightup.xl|Light-Up Frame XL|336|9|frame|lffe0a0 pd8d2c0
+    lightup.xxl|Light-Up Frame XXL|337|9|frame|lffe0a0 pd8d2c0
+    lightupframe.standing|Light-Up Frame Standing|338|9|framest|lffe0a0 pd8d2c0
+    woodmirror.small|Wood Mirror Small|339|9|frame|w8a6843 ma8bcc4
+    woodmirror.medium|Wood Mirror Medium|340|9|frame|w8a6843 ma8bcc4
+    woodmirror.large|Wood Mirror Large|341|9|frame|w8a6843 ma8bcc4
+    woodmirror.standing|Wood Mirror Standing|342|9|framest|w8a6843 ma8bcc4
+    goldmirror.small|Gold Mirror Small|343|9|frame|mb08a3a ma8bcc4
+    goldmirror.medium|Gold Mirror Medium|344|9|frame|mb08a3a ma8bcc4
+    goldmirror.large|Gold Mirror large|341|9|frame|mb08a3a ma8bcc4
+    goldmirror.standing|Gold Mirror Standing|345|9|framest|mb08a3a ma8bcc4
+    scrapmirror.small|Scrap Mirror Small|343|9|frame|m7a5a42 ma8bcc4
+    scrapmirror.medium|Scrap Mirror Medium|346|9|frame|m7a5a42 ma8bcc4
+    scrapmirror.large|Scrap Mirror Large|341|9|frame|m7a5a42 ma8bcc4
+    scrapmirror.standing|Scrap Mirror Standing|342|9|framest|m7a5a42 ma8bcc4
+    frontiermirror.small|Frontier Mirror Small|347|9|frame|w6d4f32 ma8bcc4
+    frontiermirror.medium|Frontier Mirror Medium|348|9|frame|w6d4f32 ma8bcc4
+    frontiermirror.large|Frontier Mirror Large|349|9|frame|w6d4f32 ma8bcc4
+    frontiermirror.standing|Frontier Mirror Standing|350|9|framest|w6d4f32 ma8bcc4
+    lightupmirror.small|Light-Up Mirror Small|343|9|frame|lffe0a0 ma8bcc4
+    lightupmirror.medium|Light-Up Mirror Medium|340|9|frame|lffe0a0 ma8bcc4
+    lightupmirror.large|Light-Up Mirror Large|351|9|frame|lffe0a0 ma8bcc4
+    lightupmirror.standing|Light-Up Mirror Standing|342|9|framest|lffe0a0 ma8bcc4
+    sign.neon.125x125|Small Neon Sign|352|9|frame|m2b2d2a lf06aa8
+    sign.neon.125x215|Medium Neon Sign|353|9|frame|m2b2d2a l6ad0f0
+    sign.neon.125x215.animated|Medium Animated Neon Sign|353|9|frame|m2b2d2a l6ad0f0
+    sign.neon.xl|Large Neon Sign|354|9|frame|m2b2d2a lb07af0
+    sign.neon.xl.animated|Large Animated Neon Sign|355|9|frame|m2b2d2a lb07af0
+    neonsigntr|Twitch Rivals Neon Sign|356|9|frame|m2b2d2a la070ff
+    wantedposter|Wanted Poster|357|9|frame|w9c7a50 pd8c8a0
+    wantedposter.wantedposter2|Wanted Poster 2|358|9|frame|w9c7a50 pd8c8a0
+    wantedposter.wantedposter3|Wanted Poster 3|359|9|frame|w9c7a50 pd0c098
+    wantedposter.wantedposter4|Wanted Poster 4|360|9|frame|w9c7a50 pd0c098
+    planter.large|Large Planter Box|361|10|planter|w8a6843 s4a3626
+    planter.small|Small Planter Box|362|10|planter|w8a6843 s4a3626
+    planter.triangle|Triangle Planter Box|363|10|planter3|w8a6843 s4a3626
+    rail.road.planter|Rail Road Planter|364|10|planter|w4d3a2a s4a3626
+    triangle.rail.road.planter|Triangle Rail Road Planter|365|10|planter3|w4d3a2a s4a3626
+    bathtub.planter|Bath Tub Planter|366|10|planter|pc9ccc8 s4a3626
+    minecart.planter|Minecart Planter|367|10|planter|m7a5a42 s4a3626
+    plantpot.single|Single Plant Pot|368|10|pot|pa8603a s4a3626
+    chickencoop|Chicken Coop|369|10|coop|w8a6843 w6b4e30 n8a8c86
+    beehive|Beehive|370|10|hive|w9a7a50 w6b4e30
+    hitchtroughcombo|Hitch & Trough|371|10|trough|w8a6843 w6b4e30 p3a5a7a
+    seed.corn|Corn Seed|372|10|bush|e4a7a30 pc0b040
+    clone.corn|Corn Clone|372|10|bush|e4a7a30 pc0b040
+    seed.wheat|Wheat Seed|372|10|bush|e8a8a3a pd0b060
+    clone.wheat|Wheat Clone|372|10|bush|e8a8a3a pd0b060
+    seed.pumpkin|Pumpkin Seed|373|10|vine|e4a7a30 pd87a22
+    clone.pumpkin|Pumpkin Plant Clone|373|10|vine|e4a7a30 pd87a22
+    seed.hemp|Hemp Seed|374|10|bush|e3f6a2c e6a9a40
+    clone.hemp|Hemp Clone|374|10|bush|e3f6a2c e6a9a40
+    seed.potato|Potato Seed|375|10|bush|e4a7a30 pb08a5a
+    clone.potato|Potato Clone|375|10|bush|e4a7a30 pb08a5a
+    seed.black.berry|Black Berry Seed|376|10|bush|e4a7a30 p2f2430
+    clone.black.berry|Black Berry Clone|376|10|bush|e4a7a30 p2f2430
+    seed.blue.berry|Blue Berry Seed|376|10|bush|e4a7a30 p3a5ab0
+    clone.blue.berry|Blue Berry Clone|376|10|bush|e4a7a30 p3a5ab0
+    seed.green.berry|Green Berry Seed|376|10|bush|e4a7a30 p5ab04a
+    clone.green.berry|Green Berry Clone|376|10|bush|e4a7a30 p5ab04a
+    seed.red.berry|Red Berry Seed|376|10|bush|e4a7a30 pb02a2a
+    clone.red.berry|Red Berry Clone|376|10|bush|e4a7a30 pb02a2a
+    seed.white.berry|White Berry Seed|376|10|bush|e4a7a30 pe0dcd0
+    clone.white.berry|White Berry Clone|376|10|bush|e4a7a30 pe0dcd0
+    seed.yellow.berry|Yellow Berry Seed|376|10|bush|e4a7a30 pd8c030
+    clone.yellow.berry|Yellow Berry Clone|376|10|bush|e4a7a30 pd8c030
+    seed.rose|Rose Seed|374|10|flower|e4a7a30 pc02a4a
+    clone.rose|Rose Clone|374|10|flower|e4a7a30 pc02a4a
+    seed.orchid|Orchid Seed|374|10|flower|e4a7a30 pc070c0
+    clone.orchid|Orchid Clone|374|10|flower|e4a7a30 pc070c0
+    seed.sunflower|Sunflower Seed|374|10|flower|e4a7a30 pe0b020
+    clone.sunflower|Sunflower Clone|374|10|flower|e4a7a30 pe0b020
+    huntingtrophysmall|Small Hunting Trophy|377|11|trophyh|w6b4e30 f7a5a3a
+    huntingtrophylarge|Large Hunting Trophy|378|11|trophyh|w6b4e30 f7a5a3a
+    fishtrophy|Fish Trophy|379|11|fisht|w6b4e30 p6a8a90
+    skull.trophy|Skull Trophy|380|11|skullt|w6b4e30 pd8d2bc
+    skull.trophy.table|Skull Trophy Table|381|11|skullt|w6b4e30 pd8d2bc
+    skull.trophy.jar|Skull Trophy Jar|382|11|skullt|g9fc4cc pd8d2bc
+    skull.trophy.jar2|Skull Trophy Jar 2|383|11|skullt|g9fc4cc pd8d2bc
+    skullspikes|Skull Spikes|384|11|spike|w6b4e30 pd8d2bc
+    skullspikes.pumpkin|Pumpkin Skull Spikes|385|11|spike|w6b4e30 pd87a22
+    skullspikes.candles|Candle Skull Spikes|384|11|spike|w6b4e30 lffc060
+    trophy|Twitch Rivals Trophy|386|11|trophyc|p8a5ae0 m2b2d2a
+    trophy2023|Twitch Rivals Trophy 2023|386|11|trophyc|p5a3ab0 m2b2d2a
+    discord.trophy|Discord Trophy|387|11|trophyc|p5a6ae0 m2b2d2a
+    hazmatyoutooz|Hazmat Youtooz|388|11|figure|mb0a03a m2b2d2a
+    heavyscientistyoutooz|Heavy Scientist Youtooz|388|11|figure|p3a4a6a m2b2d2a
+    discord.plushie|Wumpus Plush|389|11|plush|f5a6ae0 fe0dcd0
+    discord.zombie.plushie|Zombie Wumpus Plush|389|11|plush|f5a7a3a f3a2a2a
+    hazmat.plushy|Hazmat Plushy|390|11|plush|fb0a03a f2b2d2a
+    heavy.scientist.plushie|Heavy Scientist Plushie|390|11|plush|f3a4a6a f2b2d2a
+    scientist.plushie|Scientist Plushie|389|11|plush|f4a6a9a f2b2d2a
+    pookie.bear|Pookie Bear|390|11|plush|f8a5a34 fc8a070
+    charity.plushy.01|Cancer Research UK Plushie|391|11|plush|fc94a3a fe0dcd0
+    charity.plushy.02|Ronald McDonald House UK Plushie|391|11|plush|f4a8a5a fe0dcd0
+    charity.plushy.03|Ronald McDonald House UK 2026 Plushie|391|11|plush|fd0a040 fe0dcd0
+    charity.plushy.04|Cancer Research UK 2026 Plushie|391|11|plush|f8a5ac0 fe0dcd0
+    circleballoon2025|Circle Balloon|392|11|balloon|pc93a3a pe0dcd0
+    heartballoon2025|Heart Balloon|393|11|balloon|pe05a8a pe0dcd0
+    latexballoon2025|Latex Balloon|394|11|balloon|p3a7ac0 pe0dcd0
+    starballoon2025|Star Balloon|395|11|balloon|pd0a040 pe0dcd0
+    speechbubbleballoon2025|Speech Bubble Balloon|396|11|balloon|pe0dcd0 p3a3c3c
+    latexclumpballoon2025|Clump of Latex Balloons|397|11|balloons|pc93a3a p3a7ac0 pd0a040
+    mixedclumpballoon2025|Clump of Mixed Balloons|398|11|balloons|pc93a3a p3a7ac0 pd0a040
+    pinata|Pinata|399|11|pinata|fd05a8a fe0c040 f3aa0b0
+    rustige_egg_a|Rustigé Egg - Red|400|11|egg|pd0a040 pc93a3a
+    rustige_egg_b|Rustigé Egg - Blue|401|11|egg|p3a7ac0 pe0dcd0
+    rustige_egg_c|Rustigé Egg - Purple|402|11|egg|p5ab04a pd0a040
+    rustige_egg_d|Rustigé Egg - Ivory|403|11|egg|p8a5ac0 pe0c040
+    rustige_egg_e|Rustigé Egg - Green|404|11|egg|pc93a3a pe0dcd0
+    rustige_egg_f|Rustigé Egg - White|405|11|egg|pe08a3a p3a7ac0
+    rustige_egg_g|Rustigé Egg - Cerulean|406|11|egg|p2b2d2a mb08a3a
+    rustige_egg_h|Rustigé Egg - Amethyst|407|11|egg|pe0dcd0 pd05a8a
+    newyeargong|New Year Gong|408|11|gong|m8a7440 w7d2a20
+    skylantern|Sky Lantern|409|11|skylan|fe0dcc0 lffb050
+    skylantern.skylantern.green|Sky Lantern - Green|409|11|skylan|f5ab06a lffb050
+    skylantern.skylantern.orange|Sky Lantern - Orange|409|11|skylan|fe0903a lffb050
+    skylantern.skylantern.purple|Sky Lantern - Purple|409|11|skylan|f9a6ad0 lffb050
+    skylantern.skylantern.red|Sky Lantern - Red|409|11|skylan|fd04a3a lffb050
+    xmas.tree|Christmas Tree|410|11|tree|e2f5a32 w5d432a lffd070
+    snowman|Snowman|411|11|snowman|pe8ecf0 pd87a22 p2b2422
+    xmas.advent|Advent Calendar|412|11|advent|w7d2a20 pd8d6ca mb08a3a
+    xmas.door.garland|Festive Doorway Garland|413|11|garland|e2f5a32 lff5a3a
+    xmas.double.door.garland|Festive Double Doorway Garland|414|11|garlandD|e2f5a32 lff5a3a
+    xmas.window.garland|Festive Window Garland|415|11|garlandW|e2f5a32 lff5a3a
+    xmasdoorwreath|Christmas Door Wreath|416|11|wreath|e2f5a32 pc93a3a
+    halloweenwreath|Halloween Wreath|417|11|wreath|w5d432a pd87a22
+    easterdoorwreath|Easter Door Wreath|416|11|wreath|e5a8a3a pd05a8a
+    dragondoorknocker|Dragon Door Knocker|418|11|knocker|m8a7440 m5c5136
+    skulldoorknocker|Skull Door Knocker|418|11|knocker|pd8d2bc m5c5136
+    stocking.large|SUPER Stocking|419|11|stocking|fc02a2a fe8ecf0
+    stocking.small|Small Stocking|419|11|stocking|fc02a2a fe8ecf0
+    giantcandycanedecor|Giant Candy Decor|420|11|candyc|pe8ecf0 pc02a2a
+    giantlollipops|Giant Lollipop Decor|421|11|lolli|pe05a8a p5ab0e0 pe8ecf0
+    gravestone|Gravestone|422|11|grave|s7a7872 s5a5852
+    woodcross|Wooden Cross|423|11|cross|w6b4e30 w4d3722
+    scarecrow|Scarecrow|424|11|scarec|w6b4e30 f7a6a3a pd87a22
+    spiderweb|Spider Webs|425|11|web|nd8d8d8
+    fogmachine|Fogger-3000|426|11|fog|m2b2d2a m8a8c8a
+    snowmachine|Snow Machine|427|11|snowm|p3a7ab0 m2b2d2a
+    spookyspeaker|Spooky Speaker|428|11|speaker|p2b2d2a pd87a22
+    sculpture.ice|Ice Sculpture|429|11|sculpt|gb5d6e2
+    sculpture.rock|Stone Sculpture|430|11|sculpt|s8d877c
+    confetticannon|Confetti Cannon|431|11|confetti|pc93a3a pd0a040
+    firework.boomer.blue|Blue Boomer|432|11|boomer|p3a5ac0 pe0dcd0
+    firework.boomer.champagne|Champagne Boomer|433|11|boomer|pd8c080 pe0dcd0
+    firework.boomer.green|Green Boomer|434|11|boomer|p4a9a4a pe0dcd0
+    firework.boomer.orange|Orange Boomer|434|11|boomer|pe08a3a pe0dcd0
+    firework.boomer.pattern|Pattern Boomer|435|11|boomer|p8a8c8a pd0a040
+    firework.boomer.red|Red Boomer|434|11|boomer|pc02a2a pe0dcd0
+    firework.boomer.violet|Violet Boomer|434|11|boomer|p8a4ac0 pe0dcd0
+    firework.boomer.white|White Boomer|432|11|boomer|pe8ecf0 pc02a2a
+    firework.romancandle.blue|Blue Roman Candle|436|11|candler|p3a5ac0 pe0dcd0
+    firework.romancandle.green|Green Roman Candle|436|11|candler|p4a9a4a pe0dcd0
+    firework.romancandle.red|Red Roman Candle|436|11|candler|pc02a2a pe0dcd0
+    firework.romancandle.violet|Violet Roman Candle|436|11|candler|p8a4ac0 pe0dcd0
+    firework.volcano|White Volcano Firework|437|11|volcano|pe0dcd0 pd0a040
+    firework.volcano.red|Red Volcano Firework|437|11|volcano|pe0dcd0 pc02a2a
+    firework.volcano.violet|Violet Volcano Firework|437|11|volcano|pe0dcd0 p8a4ac0
+    lock.code.a.pilot|Flight Control Codelock|37|1|codelock|m6a7a86 lb8e070 m2c2d2e
+    lock.code.cobalt|Cobalt Codelock|37|1|codelock|m2f4a7a lb8e070 m2c2d2e
+    """
+}
+
+/// Shapes that stand in for their own solid parts, because the measured ones are hollow.
+pub fn hollow_shapes() -> str { "bannerh bannerp bar_cover bar_med bar_metal bar_pill bar_wire bar_wood bars bigfurnace carlift catcherL catcherS cell cellgate coop ddoor ddoor_bar door_metal door_top door_wood elevator embrA embrB fence fencegate floorspikes garage glass gravefence grill grill3 hatch hatch3 hgate hwall_ice hwall_stone hwall_wood inlay netting paddle parasol poola rail railgate shelter shopmetal shopwood shutter signroof signtown tower waterwheel windmill" }

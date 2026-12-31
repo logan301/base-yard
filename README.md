@@ -2,14 +2,19 @@
 
 Practice Rust base building in your browser: **https://logan301.github.io/base-yard/**
 
-Building plan, hammer, and nothing else. All 20 pieces from the wheel, five grades, unlimited resources. Your base is saved in your browser. Works on phones too.
+Building plan, hammer, and 508 deployables. All 20 pieces from the wheel, five grades, unlimited resources. Your base is saved in your browser. Works on phones too.
+
+- **Tab** opens the inventory. Click an item, drag it to the belt, or hover it and press 3 to 6.
+- **E** opens doors, hatches and gates. Hold it to pick something up (most things need the hammer out, as in the game).
+- **Left Shift** held snaps deployables to walls, corners and each other. With **R** it flips L and U stairs.
+- **N** is noclip. That key, the snapping key and six sound sliders are in the menu.
 
 ## How it's made
 
 The game is written in [Blood](https://blood-lang.org) and compiled to WebAssembly: rules, 3D models, shaders, sounds and menus are all in `src/`. Browsers can't start WebAssembly on their own, so `docs/loader.js` is a small piece of JavaScript that passes input in and drawing out.
 
 ```sh
-blood test --engine vm   # joints, stability, placement checks
+sh test.sh               # joints, stability, and a place for every deployable
 sh build.sh              # writes docs/yard.wasm
 python -m http.server -d docs
 ```
@@ -18,6 +23,8 @@ Building needs Blood 0.0.28 and a Clang with the wasm32 target.
 
 ## Accuracy
 
-Joint positions, stability values, placement checks, costs and health use the game's own numbers (December 2026). The code that applies them is a rewrite, so rare edge cases may differ. Models, textures, icons and sounds are lookalikes made for this project; none of the game's files are included.
+Joint positions, stability values, placement checks, costs, health and every deployable's size and rules use the game's own numbers (December 2026). The code that applies them is a rewrite, so rare edge cases may differ. How far the snapping key looks for a wall or a neighbour is a guess, because the game's own range isn't public.
+
+Left out: boats, vehicles, siege weapons, and things that only go in water. Models, textures, icons and sounds are lookalikes made for this project; none of the game's files are included.
 
 Fan-made. Not affiliated with Facepunch Studios.

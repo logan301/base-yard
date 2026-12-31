@@ -1,18 +1,28 @@
 /// Checks that building behaves the way it does in the game.
 namespace yard
 
-fn body(eye: V3, at: V3) -> Body { Body { eye: eye, dir: at.sub(eye).norm(), feet: eye.sub(v3(0.0, 1.5, 0.0)), tall: 1.8 } }
+fn body(eye: V3, at: V3) -> Body { Body { eye: eye, dir: at.sub(eye).norm(), feet: eye.sub(v3(0.0, 1.5, 0.0)), tall: 1.8, free: false } }
+
+/// The building blocks alone, which is all most tests need.
+fn blocks() -> Rules { Rules.only([]) }
+fn block(kind: u32) -> Hand { Hand { kind: kind, item: BLOCK, turns: 0, shift: false, mode: 2 } }
 
 /// Aims from `eye` at `at`, places the piece, and gives its number.
 fn put(mut w: World, r: Rules, kind: u32, eye: V3, at: V3) -> u64 {
-    let a = w.aim(r, body(eye, at), kind, 0.0)
+    let a = w.aim(r, body(eye, at), block(kind))
     if !a.show || a.err != E_OK {
         return NOBODY
     }
-    let i = w.add(piece(kind, G_TWIG, a.p, a.yaw), r)
+    let i = w.add(ready(kind, a), r)
     let fell = w.settle(r)
     if fell > 0 { return NOBODY }
     i
+}
+
+fn ready(kind: u32, a: Aim) -> Piece {
+    let x = piece(kind, G_TWIG, a.p, 0.0)
+    x.q = a.q
+    x
 }
 
 fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.006 }
@@ -34,22 +44,22 @@ fn room(r: Rules) -> World {
 }
 
 test "a foundation goes down on open ground" {
-    let r = Rules.new()
+    let r = blocks()
     let w = World.new()
-    let a = w.aim(r, body(v3(0.0, 1.7, -3.0), v3(0.0, 0.35, 0.0)), K_FOUND, 0.0)
+    let a = w.aim(r, body(v3(0.0, 1.7, -3.0), v3(0.0, 0.35, 0.0)), block(K_FOUND))
     assert a.show
     assert a.err == E_OK
 }
 
-test "a wall on a foundation is 70% stable, and 88% in a closed room" {
-    let r = Rules.new()
+test "a wall on a foundation is 70% stable, and 85.7% in a closed room" {
+    let r = blocks()
     let w = slab_world(r)
     let i = put(mut w, r, K_WALL, v3(0.0, 2.1, 0.0), v3(0.0, 1.6, 1.5))
     assert i != NOBODY
     assert near(w.ps[i].stab, 0.7)
     let q = room(r)
     assert q.ps.len() == 5
-    for k in 1u64..5 { assert near(q.ps[k].stab, 0.875) }
+    for k in 1u64..5 { assert near(q.ps[k].stab, 0.857) }
 }
 
 /// Looks around from a few spots until the piece fits somewhere.
@@ -59,9 +69,9 @@ fn finds(mut w: World, r: Rules, kind: u32) -> bool {
             for i in 0u32..4 {
                 let pitch = rad(-65.0 + ((j * 3) % 7).to_f32() * 20.0)
                 let f = heading(rad(i.to_f32() * 90.0 + 3.0)).mul(std.f32.cos(pitch)).add(v3(0.0, std.f32.sin(pitch), 0.0))
-                let a = w.aim(r, body(e, e.add(f)), kind, 0.0)
+                let a = w.aim(r, body(e, e.add(f)), block(kind))
                 if a.show && a.err == E_OK {
-                    let _ = w.add(piece(kind, G_TWIG, a.p, a.yaw), r)
+                    let _ = w.add(ready(kind, a), r)
                     return w.settle(r) == 0
                 }
             }
@@ -71,109 +81,109 @@ fn finds(mut w: World, r: Rules, kind: u32) -> bool {
 }
 
 test "can place: foundation" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 0)
 }
 
 test "can place: triangle foundation" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 1)
 }
 
 test "can place: steps" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 2)
 }
 
 test "can place: ramp" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 3)
 }
 
 test "can place: floor" {
-    let r = Rules.new()
+    let r = blocks()
     let w = room(r)
     assert finds(mut w, r, 4)
 }
 
 test "can place: triangle floor" {
-    let r = Rules.new()
+    let r = blocks()
     let w = room(r)
     assert finds(mut w, r, 5)
 }
 
 test "can place: floor frame" {
-    let r = Rules.new()
+    let r = blocks()
     let w = room(r)
     assert finds(mut w, r, 6)
 }
 
 test "can place: triangle floor frame" {
-    let r = Rules.new()
+    let r = blocks()
     let w = room(r)
     assert finds(mut w, r, 7)
 }
 
 test "can place: wall" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 8)
 }
 
 test "can place: doorway" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 9)
 }
 
 test "can place: window" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 10)
 }
 
 test "can place: wall frame" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 11)
 }
 
 test "can place: half wall" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 12)
 }
 
 test "can place: low wall" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 13)
 }
 
 test "can place: u stairs" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 14)
 }
 
 test "can place: l stairs" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 15)
 }
 
 test "can place: spiral stairs" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     assert finds(mut w, r, 16)
 }
 
 test "can place: triangle spiral stairs" {
-    let r = Rules.new()
+    let r = blocks()
     let w = World.new()
     let _ = w.add(piece(K_TRIFOUND, G_TWIG, v3(0.0, 0.5, -0.8), 0.0), r)
     let _ = w.settle(r)
@@ -181,19 +191,19 @@ test "can place: triangle spiral stairs" {
 }
 
 test "can place: roof triangle" {
-    let r = Rules.new()
+    let r = blocks()
     let w = room(r)
     assert finds(mut w, r, 18)
 }
 
 test "can place: roof" {
-    let r = Rules.new()
+    let r = blocks()
     let w = room(r)
     assert finds(mut w, r, 19)
 }
 
 test "floors lose stability the further they hang out" {
-    let r = Rules.new()
+    let r = blocks()
     let w = room(r)
     let f = put(mut w, r, K_FLOOR, v3(0.0, 2.1, 0.0), v3(0.0, 3.55, 0.9))
     assert f != NOBODY
@@ -202,7 +212,7 @@ test "floors lose stability the further they hang out" {
     let count: u32 = 0
     for i in 1u32..12 {
         let p = v3(3.0 * i.to_f32(), 3.5, 0.0)
-        if w.promise(r, K_FLOOR, Aim { show: true, err: 0, p: p, yaw: 0.0 }) < COLLAPSE { break }
+        if w.promise(r, K_FLOOR, Aim { show: true, err: 0, p: p, q: STILL, m: 0, host: NOBODY, kin: false, by: NOBODY }) < COLLAPSE { break }
         let n = w.add(piece(K_FLOOR, G_TWIG, p, 0.0), r)
         assert w.settle(r) == 0
         assert w.ps[n].stab < last
@@ -214,7 +224,7 @@ test "floors lose stability the further they hang out" {
 }
 
 test "taking out the foundation brings everything down" {
-    let r = Rules.new()
+    let r = blocks()
     let w = room(r)
     let f = put(mut w, r, K_FLOOR, v3(0.0, 2.1, 0.0), v3(0.0, 3.55, 0.9))
     assert f != NOBODY
@@ -224,10 +234,10 @@ test "taking out the foundation brings everything down" {
 }
 
 test "a wall taken away from a tower drops only what it held" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     let i = put(mut w, r, K_WALL, v3(0.0, 2.1, 0.0), v3(0.0, 1.6, 1.5))
-    let top = w.add(piece(K_WALL, G_TWIG, w.ps[i].p.add(v3(0.0, 3.0, 0.0)), w.ps[i].yaw), r)
+    let top = w.add(piece(K_WALL, G_TWIG, w.ps[i].p.add(v3(0.0, 3.0, 0.0)), w.ps[i].q.yaw()), r)
     assert w.settle(r) == 0
     assert near(w.ps[top].stab, 0.49)
     w.remove(i, r)
@@ -236,58 +246,58 @@ test "a wall taken away from a tower drops only what it held" {
 }
 
 test "two pieces cannot share a spot, but look higher and the next wall goes on top" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     let eye = v3(0.0, 2.1, 0.0)
     assert put(mut w, r, K_WALL, eye, v3(0.0, 1.6, 1.5)) != NOBODY
     let low = v3(0.0, 1.0, 1.5)
-    let a = w.aim(r, body(eye, low), K_WALL, 0.0)
+    let a = w.aim(r, body(eye, low), block(K_WALL))
     assert !a.show || a.err != E_OK
-    let b = w.aim(r, body(eye, low), K_DOORWAY, 0.0)
+    let b = w.aim(r, body(eye, low), block(K_DOORWAY))
     assert !b.show || b.err != E_OK
-    let c = w.aim(r, body(eye, v3(0.0, 2.4, 1.5)), K_WALL, 0.0)
+    let c = w.aim(r, body(eye, v3(0.0, 2.4, 1.5)), block(K_WALL))
     assert c.err == E_OK
     assert near(c.p.y, 3.5)
 }
 
 test "separate buildings keep their distance" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
-    let close = w.aim(r, body(v3(4.0, 1.9, -3.4), v3(3.9, land(3.9, 0.3), 0.3)), K_FOUND, 0.3)
+    let close = w.aim(r, body(v3(4.0, 1.9, -3.4), v3(3.9, land(3.9, 0.3), 0.3)), block(K_FOUND))
     assert close.err != E_OK
-    let far = w.aim(r, body(v3(9.0, 1.7, -3.0), v3(9.0, 0.45, 0.7)), K_FOUND, 0.0)
+    let far = w.aim(r, body(v3(9.0, 1.7, -3.0), v3(9.0, 0.45, 0.7)), block(K_FOUND))
     assert far.err == E_OK
 }
 
 test "you cannot build on yourself or out of reach" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
-    let a = w.aim(r, body(v3(0.0, 2.1, 1.2), v3(0.0, 1.6, 1.5)), K_WALL, 0.0)
+    let a = w.aim(r, body(v3(0.0, 2.1, 1.2), v3(0.0, 1.6, 1.5)), block(K_WALL))
     assert !a.show || a.err != E_OK
-    let far = w.aim(r, body(v3(0.0, 2.1, -7.0), v3(0.0, 1.6, 1.5)), K_WALL, 0.0)
+    let far = w.aim(r, body(v3(0.0, 2.1, -7.0), v3(0.0, 1.6, 1.5)), block(K_WALL))
     assert far.err != E_OK
 }
 
 test "stairs flip, walls turn round" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
     let s = w.add(piece(K_STAIRL, G_TWIG, v3(0.0, 0.6, 0.0), 0.0), r)
     let _ = w.settle(r)
     assert s < w.ps.len()
-    assert w.change(s, mirror_of(K_STAIRL), 0.0, r)
+    assert w.change(s, mirror_of(K_STAIRL), STILL, r, true)
     assert w.settle(r) == 0
     assert w.ps[s].kind == K_STAIRL2
     let q = slab_world(r)
     let i = put(mut q, r, K_WALL, v3(0.0, 2.1, 0.0), v3(0.0, 1.6, 1.5))
     let was = q.ps[i].stab
     assert r.info[K_WALL.to_u64()].turns_after
-    assert q.change(i, K_WALL, q.ps[i].yaw + r.info[K_WALL.to_u64()].step, r)
+    assert q.change(i, K_WALL, q.ps[i].q.mul(euler_q(r.info[K_WALL.to_u64()].step)).norm(), r, false)
     assert q.settle(r) == 0
     assert near(q.ps[i].stab, was)
 }
 
 test "the hammer's list follows the block and the clock" {
-    let r = Rules.new()
+    let r = blocks()
     let p = piece(K_WALL, G_TWIG, v3(0.0, 0.0, 0.0), 0.0)
     assert acts_for(p, r).len() == 6
     p.age = 700.0
@@ -301,13 +311,13 @@ test "the hammer's list follows the block and the clock" {
 }
 
 test "a base survives being saved" {
-    let r = Rules.new()
+    let r = blocks()
     let w = room(r)
     let _ = put(mut w, r, K_FLOOR, v3(0.0, 2.1, 0.0), v3(0.0, 3.55, 0.9))
     let n = w.ps.len()
     let had: Vec<f32> = []
     for p in w.ps { had.push(p.stab) }
-    let .Some(ps) = decode_base(encode_base(w.ps)) else {
+    let .Some(ps) = decode_base(encode_base(w, r), r) else {
         assert false
         return
     }
@@ -316,13 +326,13 @@ test "a base survives being saved" {
     assert q.settle(r) == 0
     assert q.ps.len() == n
     for i in 0..n { assert near(q.ps[i].stab, had[i]) }
-    assert decode_base("nonsense!") is .None
+    assert decode_base("nonsense!", r) is .None
 }
 
 test "you can walk up steps and stand on a foundation" {
-    let r = Rules.new()
+    let r = blocks()
     let w = slab_world(r)
-    let me = Player { p: v3(0.0, 0.7, 0.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, ground: false, tall: 1.8 }
+    let me = Player { p: v3(0.0, 0.7, 0.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, ground: false, tall: 1.8, free: false, rest: 0.0, ladder: false }
     let still = Wish { x: 0.0, z: 0.0, jump: false, duck: false, run: false }
     for i in 0u32..90 { me.step(w, r, still, 0.0167) }
     assert near(me.p.y, 0.6)
@@ -337,4 +347,179 @@ test "every mesh and sound is there" {
         assert solid_parts(s, g).len() > 0
     } }
     assert rows(hit_rows()).len() > 100
+}
+
+// ── Deployables ────────────────────────────────────────────────────────
+
+fn item(r: Rules, code: str) -> Hand {
+    for n in 0..r.items.len() { if r.items[n].code == code { return Hand { kind: r.items[n].kind, item: n.to_u32(), turns: 0, shift: false, mode: 2 } } }
+    block(0)
+}
+
+/// Aims, places, and gives the number of what was placed.
+fn set(mut w: World, r: Rules, h: Hand, eye: V3, at: V3) -> u64 {
+    let a = w.aim(r, body(eye, at), h)
+    if !a.show || a.err != E_OK { return NOBODY }
+    let x = thing(r, h.item, a.p, a.q)
+    if a.host < w.ps.len() { x.host = w.ps[a.host].id }
+    x.kin = a.kin
+    let i = w.add(x, r)
+    if w.settle(r) > 0 { return NOBODY }
+    i
+}
+
+test "a big box stands on the floor and goes when the floor does" {
+    let r = Rules.only(["box.wooden.large"])
+    let w = room(r)
+    let i = set(mut w, r, item(r, "box.wooden.large"), v3(0.0, 2.1, -0.9), v3(0.0, 0.6, 0.6))
+    assert i != NOBODY
+    assert near(w.ps[i].p.y, 0.6)
+    // No room for a second one in the same place.
+    assert set(mut w, r, item(r, "box.wooden.large"), v3(0.0, 2.1, -0.9), v3(0.0, 0.6, 0.6)) == NOBODY
+    w.remove(0, r)
+    let _ = w.settle(r)
+    assert w.ps.len() == 0
+}
+
+test "a door fits a doorway, a lock fits the door" {
+    let r = Rules.only(["door.hinged.metal", "lock.code"])
+    let w = slab_world(r)
+    let i = put(mut w, r, K_DOORWAY, v3(0.0, 2.1, 0.0), v3(0.0, 1.6, 1.5))
+    assert i != NOBODY
+    let d = set(mut w, r, item(r, "door.hinged.metal"), v3(0.0, 2.1, -0.9), v3(0.0, 1.7, 1.5))
+    assert d != NOBODY
+    assert w.ps[d].stab > 0.5
+    let l = set(mut w, r, item(r, "lock.code"), v3(0.0, 2.1, -0.4), v3(0.1, 1.7, 1.5))
+    assert l != NOBODY
+    assert w.ps[l].kin
+    assert set(mut w, r, item(r, "lock.code"), v3(0.0, 2.1, -0.4), v3(0.1, 1.7, 1.5)) == NOBODY
+    // Take the doorway away and both go with it.
+    w.remove(i, r)
+    let _ = w.settle(r)
+    assert w.ps.len() == 1
+}
+
+test "one cupboard to a building" {
+    let r = Rules.only(["cupboard.tool"])
+    let w = slab_world(r)
+    let h = item(r, "cupboard.tool")
+    assert set(mut w, r, h, v3(0.0, 2.1, -1.2), v3(0.0, 0.6, 0.9)) != NOBODY
+    let a = w.aim(r, body(v3(0.0, 2.1, 0.2), v3(0.0, 0.6, -0.8)), h)
+    assert a.err == E_STACK || a.err == E_SPACE
+}
+
+test "a turret needs a floor, a high wall needs the ground" {
+    let r = Rules.only(["autoturret", "wall.external.high.stone"])
+    let w = slab_world(r)
+    assert set(mut w, r, item(r, "autoturret"), v3(0.0, 2.1, -1.2), v3(0.0, 0.6, 0.6)) != NOBODY
+    let a = w.aim(r, body(v3(14.0, land(14.0, 0.0) + 1.5, 0.0), v3(14.0, land(14.0, 4.0), 4.0)), item(r, "wall.external.high.stone"))
+    assert a.show
+    assert a.err == E_OK
+}
+
+test "deployables survive being saved" {
+    let r = Rules.only(["door.hinged.metal", "lock.code", "box.wooden.large"])
+    let w = slab_world(r)
+    let _ = put(mut w, r, K_DOORWAY, v3(0.0, 2.1, 0.0), v3(0.0, 1.6, 1.5))
+    let d = set(mut w, r, item(r, "door.hinged.metal"), v3(0.0, 2.1, -0.9), v3(0.0, 1.7, 1.5))
+    let _ = set(mut w, r, item(r, "lock.code"), v3(0.0, 2.1, -0.4), v3(0.1, 1.7, 1.5))
+    let _ = set(mut w, r, item(r, "box.wooden.large"), v3(0.0, 2.1, 0.9), v3(0.0, 0.6, -0.6))
+    w.ps[d].open = true
+    assert w.ps.len() == 5
+    let .Some(ps) = decode_base(encode_base(w, r), r) else {
+        assert false
+        return
+    }
+    let q = World.new()
+    q.load(ps, r)
+    let _ = q.settle(r)
+    assert q.ps.len() == 5
+    assert q.ps[d].open
+    assert q.find(q.ps[3].host) == d
+}
+
+test "noclip goes through walls" {
+    let r = blocks()
+    let w = room(r)
+    let me = Player { p: v3(0.0, 0.7, 0.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, ground: false, tall: 1.8, free: false, rest: 0.0, ladder: false }
+    let ahead = Wish { x: 0.0, z: 1.0, jump: false, duck: false, run: false }
+    for i in 0u32..60 { me.step(w, r, ahead, 0.0167) }
+    assert me.p.z < 1.5
+    me.free = true
+    for i in 0u32..60 { me.step(w, r, ahead, 0.0167) }
+    assert me.p.z > 8.0
+}
+
+test "high walls pull together end to end" {
+    let r = Rules.only(["wall.external.high.stone"])
+    let w = World.new()
+    let h = item(r, "wall.external.high.stone")
+    let eye = v3(14.0, land(14.0, 0.0) + 1.5, 0.0)
+    let i = set(mut w, r, h, eye, v3(14.0, land(14.0, 4.0), 4.0))
+    assert i != NOBODY
+    let p = w.ps[i]
+    let us = r.pulls[h.kind.to_u64()]
+    // The end furthest to the right, and a spot a wall's length past it but a little off.
+    let lo = us[0].p
+    let hi = us[0].p
+    for u in us {
+        if u.p.x < lo.x { lo = u.p }
+        if u.p.x > hi.x { hi = u.p }
+    }
+    let long = hi.x - lo.x
+    let to = v3(long + 0.25, 0.0, 0.2).by(p.q).add(p.p)
+    let from = v3(long + 0.25, 0.0, -4.0).by(p.q).add(p.p)
+    let a = w.aim(r, body(v3(from.x, land(from.x, from.z) + 1.5, from.z), v3(to.x, land(to.x, to.z), to.z)), h)
+    assert a.show
+    let gap = v3(lo.x, 0.0, 0.0).by(a.q).add(a.p).sub(v3(hi.x, 0.0, 0.0).by(p.q).add(p.p))
+    gap.y = 0.0
+    assert a.err == E_OK
+    assert gap.len() < 0.15
+}
+
+test "holding the snapping key backs a box up to the wall and into the corner" {
+    let r = Rules.only(["box.wooden.large"])
+    let w = room(r)
+    let h = item(r, "box.wooden.large")
+    let b = body(v3(0.3, 2.1, -1.1), v3(0.3, 0.6, 0.55))
+    let loose = w.aim(r, b, h)
+    h.shift = true
+    let a = w.aim(r, b, h)
+    assert loose.err == E_OK
+    assert a.err == E_OK
+    let i = r.info[h.kind.to_u64()]
+    let from = a.p.add(v3(0.0, 0.3, 0.0))
+    let back = w.ray(r, from, v3(0.0, 0.0, 1.0), 3.0, L_BUILD)
+    assert back.ok
+    // Square to the wall, with only the game's own gap behind it.
+    assert std.f32.abs(v3(0.0, 0.0, 1.0).by(a.q).z) > 0.999
+    assert back.t - i.half.z < 0.08
+    assert back.t - i.half.z > -0.02
+    let side = fmin(w.ray(r, from, v3(1.0, 0.0, 0.0), 3.0, L_BUILD).t, w.ray(r, from, v3(-1.0, 0.0, 0.0), 3.0, L_BUILD).t)
+    assert side - i.half.x < 0.12
+    // With snapping switched off the key does nothing.
+    h.mode = 0
+    let off = w.aim(r, b, h)
+    assert off.p.sub(loose.p).len() < 0.001
+}
+
+test "two buildings with cupboards cannot be joined" {
+    let r = Rules.only(["cupboard.tool"])
+    let w = slab_world(r)
+    let _ = w.add(piece(K_FOUND, G_TWIG, v3(6.0, 0.5, 0.0), 0.0), r)
+    let _ = w.settle(r)
+    let gap = v3(3.0, 0.5, 0.0)
+    let at = NO_AIM
+    at.p = gap
+    assert !w.joins_two(r, K_FOUND, at)
+    let h = item(r, "cupboard.tool")
+    let _ = w.add(host_on(thing(r, h.item, v3(0.0, 0.6, 0.0), STILL), w.ps[0].id), r)
+    let _ = w.add(host_on(thing(r, h.item, v3(6.0, 0.6, 0.0), STILL), w.ps[1].id), r)
+    assert w.joins_two(r, K_FOUND, at)
+}
+
+fn host_on(p: Piece, id: u32) -> Piece {
+    let o = p
+    o.host = id
+    o
 }

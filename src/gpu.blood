@@ -18,6 +18,8 @@ pub extern service Host {
     fn lock(on: u32) = "h_lock"
     fn sound(id: u32, pcm: [f32]) = "h_sound"
     fn play(id: u32, vol: f32, rate: f32) = "h_play"
+    /// Keeps what pass 2 drew as the picture of an item.
+    fn icon(id: u32) = "h_icon"
 }
 
 pub const GL_BLEND: u32 = 1
@@ -180,15 +182,9 @@ pub fn land_mesh() -> Vec<f32> {
     o
 }
 
-pub fn push_inst(mut o: Vec<f32>, p: V3, yaw: f32, a: f32, b: f32, c: f32, d: f32) {
-    o.push(p.x)
-    o.push(p.y)
-    o.push(p.z)
-    o.push(yaw)
-    o.push(a)
-    o.push(b)
-    o.push(c)
-    o.push(d)
+/// One copy of a mesh: where, how far rolled up, which way round, then size, fade, guide colour and seed.
+pub fn push_inst(mut o: Vec<f32>, p: V3, roll: f32, q: Q4, size: f32, fade: f32, guide: f32, seed: f32) {
+    for x in [p.x, p.y, p.z, roll, q.x, q.y, q.z, q.w, size, fade, guide, seed] { o.push(x) }
 }
 
 /// Trees and rocks stand clear of the building area.
@@ -199,7 +195,7 @@ pub fn scatter(count: u32, near_r: f32, far_r: f32, seed: u32, lo: f32, hi: f32)
         let r = near_r + (far_r - near_r) * std.f32.sqrt(dice(seed + i * 3 + 1))
         let p = heading(a).mul(r)
         let k = lo + (hi - lo) * dice(seed + i * 3 + 2)
-        push_inst(mut o, v3(p.x, land(p.x, p.z) - 0.03, p.z), a * 7.0, k, 0.0, 0.0, i.to_f32())
+        push_inst(mut o, v3(p.x, land(p.x, p.z) - 0.03, p.z), 0.0, yaw_q(a * 7.0), k, 0.0, 0.0, i.to_f32())
     }
     o
 }
@@ -216,7 +212,7 @@ pub fn boot_gpu() needs { Host } {
     Host.mesh(X_PLAN, plan_mesh())
     Host.mesh(X_HAMMER, hammer_mesh())
     let one: Vec<f32> = []
-    push_inst(mut one, v3(0.0, 0.0, 0.0), 0.0, 1.0, 0.0, 0.0, 0.0)
+    push_inst(mut one, v3(0.0, 0.0, 0.0), 0.0, STILL, 1.0, 0.0, 0.0, 0.0)
     Host.inst(X_LAND, one)
     Host.inst(X_PLAN, one)
     Host.inst(X_HAMMER, one)

@@ -1,0 +1,127 @@
+/// Tries every deployable in a furnished test house: each must fit somewhere it is meant to go.
+namespace yard
+
+@derive(Copy)
+struct Look2 { eye: V3, at: V3 }
+
+fn show_house(r: Rules) -> World {
+    let w = World.new()
+    let y: f32 = 0.5
+    for i in 0u32..4 { for j in 0u32..4 { let _ = w.add(piece(K_FOUND, G_STONE, v3(i.to_f32() * 3.0, y, j.to_f32() * 3.0), 0.0), r) } }
+    // Walls all round: a doorway, a wall frame and a window on the near side.
+    for i in 0u32..4 {
+        let k = i.to_f32() * 3.0
+        let near = match i { 0 => K_DOORWAY, 1 => 11, 2 => K_WINDOW, _ => K_WALL }
+        let _ = w.add(piece(near, G_STONE, v3(k, y, -1.5), PI / 2.0), r)
+        let _ = w.add(piece(K_WALL, G_STONE, v3(k, y, 10.5), -PI / 2.0), r)
+        let _ = w.add(piece(K_WALL, G_STONE, v3(-1.5, y, k), PI), r)
+        let _ = w.add(piece(K_WALL, G_STONE, v3(10.5, y, k), 0.0), r)
+    }
+    // A ceiling along the far side, with an open frame in it.
+    for i in 0u32..4 { let _ = w.add(piece(if i == 1 { K_FFRAME } else { K_FLOOR }, G_STONE, v3(i.to_f32() * 3.0, y + 3.0, 9.0), 0.0), r) }
+    // One side goes up three storeys, for banners.
+    for i in 0u32..4 { for j in 1u32..3 { let _ = w.add(piece(K_WALL, G_STONE, v3(10.5, y + j.to_f32() * 3.0, i.to_f32() * 3.0), 0.0), r) } }
+    let _ = w.settle(r)
+    // And a triangle frame off the top of a wall.
+    let _ = put(mut w, r, K_TRIFRAME, v3(-4.0, 5.6, 6.0), v3(-1.6, 3.45, 6.0))
+    w
+}
+
+fn try_all(mut w: World, r: Rules, n: u32, looks: Vec<Look2>, mut err: u32) -> Aim {
+    err = 99
+    for l in looks {
+        for t in 0u32..3 {
+            let h = Hand { kind: r.items[n.to_u64()].kind, item: n, turns: t % 2, shift: t == 2, mode: 2 }
+            let a = w.aim(r, body(l.eye, l.at), h)
+            if a.show && a.err == E_OK { return a }
+            if a.show && a.err != 0 && (err == 99 || a.err != E_NOTHING) { err = a.err }
+        }
+    }
+    NO_AIM
+}
+
+fn spots(w: World) -> Vec<Look2> {
+    let e = v3(4.5, 2.1, 3.0)
+    let o: Vec<Look2> = []
+    for p in [v3(4.5, 0.6, 5.2), v3(4.5, 0.6, 1.2), v3(3.0, 0.6, 4.5), v3(1.6, 0.6, 3.0)] { o.push(Look2 { eye: e, at: p }) }
+    // Walls, corners, ceiling, doorway, wall frame, window, floor frame.
+    for p in [v3(-1.4, 1.9, 3.0), v3(-1.4, 2.4, 4.0), v3(-1.4, 1.2, 3.0), v3(-1.4, 0.8, 3.0)] { o.push(Look2 { eye: v3(1.2, 2.1, 3.0), at: p }) }
+    o.push(Look2 { eye: v3(6.0, 2.1, 7.6), at: v3(6.0, 3.5, 8.6) })
+    o.push(Look2 { eye: v3(0.0, 2.1, 1.0), at: v3(0.0, 1.6, -1.5) })
+    o.push(Look2 { eye: v3(0.0, 2.1, -3.8), at: v3(0.0, 1.6, -1.5) })
+    o.push(Look2 { eye: v3(3.0, 2.1, 1.0), at: v3(3.0, 1.9, -1.5) })
+    o.push(Look2 { eye: v3(6.0, 2.1, 1.0), at: v3(6.0, 2.0, -1.5) })
+    o.push(Look2 { eye: v3(6.0, 2.1, -3.8), at: v3(6.0, 2.0, -1.5) })
+    o.push(Look2 { eye: v3(3.0, 2.1, 7.4), at: v3(3.0, 3.5, 9.0) })
+    // Out on the grass.
+    for p in [v3(-18.0, 0.0, 0.0), v3(-24.0, 0.0, 9.0), v3(0.0, 0.0, -20.0)] {
+        o.push(Look2 { eye: v3(p.x, land(p.x, p.z) + 1.5, p.z), at: v3(p.x, land(p.x, p.z + 2.2), p.z + 2.2) })
+        o.push(Look2 { eye: v3(p.x, land(p.x, p.z) + 1.5, p.z), at: v3(p.x, land(p.x, p.z + 3.4), p.z + 3.4) })
+    }
+    let t = w.ps[44]
+    let mid = v3(0.0, 0.0, 0.3).by(t.q).add(t.p)
+    for k in [2.0f32, -1.4] { o.push(Look2 { eye: mid.add(v3(0.1, k, 0.1)), at: mid }) }
+    o.push(Look2 { eye: v3(15.5, 8.6, 4.5), at: v3(10.6, 8.6, 4.5) })
+    // Against the bottom of a wall, and low on the outside of one.
+    for x in [-0.55f32, -0.5, -0.45, -0.4] { o.push(Look2 { eye: v3(2.0, 2.1, 3.0), at: v3(x, 0.6, 3.0) }) }
+    o.push(Look2 { eye: v3(-4.0, 2.1, 6.0), at: v3(-1.6, 1.6, 6.0) })
+    o
+}
+
+test "sweep: every deployable has a place to go" {
+    let r = Rules.new()
+    let w = show_house(r)
+    assert w.ps.len() == 45
+    let looks = spots(w)
+    let left: Vec<u32> = []
+    let hosts: Vec<u32> = []
+    let bad = ""
+    for n in 0..r.items.len() {
+        let err: u32 = 0
+        let a = try_all(mut w, r, n.to_u32(), looks, mut err)
+        if a.show { hosts.push(n.to_u32()) } else { left.push(n.to_u32()) }
+    }
+    // Whatever is left goes on, or in, some other deployable.
+    for n in left {
+        let done = false
+        let err: u32 = 0
+        for m in hosts {
+            if done { break }
+            let it = r.info[r.items[m.to_u64()].kind.to_u64()]
+            let e: u32 = 0
+            let at = try_all(mut w, r, m, looks, mut e)
+            let x = thing(r, m, at.p, at.q)
+            if at.host < w.ps.len() { x.host = w.ps[at.host].id }
+            x.kin = at.kin
+            let i = w.add(x, r)
+            let mid = it.mid.by(at.q).add(at.p)
+            for d in [v3(0.0, 0.0, 1.0), v3(1.0, 0.0, 0.0), v3(-1.0, 0.0, 0.0), v3(0.0, 0.7, 0.3), v3(0.0, 0.0, -1.0)] {
+                if done { break }
+                let from = mid.add(d.by(at.q).mul(1.6 + it.half.len() * 0.5))
+                for s in 0u32..4 {
+                    let to = mid.add(v3(0.0, it.half.y * (if s == 0 { 0.0 } else if s == 1 { 0.9 } else if s == 2 { -0.6 } else { 0.5 }), 0.0))
+                    let h = Hand { kind: r.items[n.to_u64()].kind, item: n, turns: 0, shift: false, mode: 2 }
+                    let a = w.aim(r, body(from, to), h)
+                    if a.show && a.err == E_OK { done = true }
+                    if a.show && a.err > 1 { err = a.err }
+                }
+                for s in r.spots[r.items[m.to_u64()].kind.to_u64()] {
+                    let to = s.p.by(at.q).add(at.p)
+                    let h = Hand { kind: r.items[n.to_u64()].kind, item: n, turns: 0, shift: false, mode: 2 }
+                    if w.aim(r, body(to.add(d.by(at.q)), to), h).err == E_OK { done = true }
+                }
+            }
+            w.remove(i, r)
+        }
+        if !done { bad.push("${r.items[n.to_u64()].code}:$err ") }
+    }
+    if bad.len() > 150 { assert bad[150..bad.len()] == "" }
+    assert bad == ""
+}
+
+test "sweep: every deployable has a model" {
+    let r = Rules.new()
+    let bad = ""
+    for n in 0..r.items.len() { if item_mesh(r, n, 9).len() < 100 { bad.push(r.items[n].code) } }
+    assert bad == ""
+}

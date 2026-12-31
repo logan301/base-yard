@@ -1,0 +1,258 @@
+/// Deployables in 3D: reads the recipes in `looks.blood` into meshes, solid parts and moving leaves.
+namespace yard
+
+/// Item colours start here: surface * 32768 + red, green and blue at five bits each.
+const PAINT: f32 = 64.0
+const UNSEEN: f32 = -1.0
+
+/// One part of a model.
+@derive(Copy)
+struct Bit { op: u32, lo: V3, hi: V3, q: Q4, paint: f32, leaf: u32, solid: bool }
+
+const B_BOX: u32 = 0
+const B_ROD_X: u32 = 1
+const B_ROD_Y: u32 = 2
+const B_ROD_Z: u32 = 3
+const B_BALL: u32 = 4
+const B_CONE: u32 = 5
+const B_TRI: u32 = 6
+const B_LADDER: u32 = 7
+
+fn hex(c: u8) -> u32 { if c >= 97 { c.to_u32() - 87 } else { c.to_u32() - 48 } }
+
+/// "w8a6843": a surface letter, then a colour.
+pub fn paint_of(s: str) -> f32 {
+    let b = bytes(s)
+    if b.len() < 7 { return UNSEEN }
+    let kind: u32 = match b[0] { 112 => 0, 119 => 1, 109 => 2, 102 => 3, 103 => 4, 108 => 5, 110 => 6, 115 => 7, _ => 8 }
+    let c: [u32; 3] = [0; 3]
+    for i in 0u64..3 { c[i] = (hex(b[1 + i * 2]) * 16 + hex(b[2 + i * 2])) / 8 }
+    PAINT + (kind * 32768 + c[0] * 1024 + c[1] * 32 + c[2]).to_f32()
+}
+
+/// The finish in an item colour: 0 paint, 1 wood, 2 metal, 3 cloth, 4 glass, 5 glowing, 6 netting, 7 stone, 8 leaves.
+pub fn finish_of(paint: f32) -> u32 { if paint < PAINT { 0 } else { ((paint - PAINT) / 32768.0).to_u32() } }
+
+/// How a shape opens: 0 not at all, 1 door, 2 double door, 3 garage, 4 hatch, 5 high gate, 6 cell gate, 7 fence gate, 8 shutters, 9 animal gate.
+pub fn moves_of(shape: str) -> u32 {
+    match shape {
+        "door_wood" | "door_metal" | "door_top" => 1, "ddoor" | "ddoor_bar" => 2, "garage" => 3, "hatch" | "hatch3" => 4
+        "hgate" => 5, "cellgate" => 6, "fencegate" => 7, "shutter" => 8, "railgate" => 9, _ => 0
+    }
+}
+
+/// How long opening and closing take, from the game's own animations.
+pub fn move_time(moves: u32, open: bool) -> f32 {
+    match moves { 1 | 2 => if open { 2.5 } else { 1.33 }, 3 => if open { 4.0 } else { 3.5 }, 4 => if open { 1.17 } else { 0.83 }, 5 => 6.3, 8 => 1.33, _ => if open { 1.17 } else { 0.83 } }
+}
+
+/// Where a leaf has swung to: turn by `q`, then move by `p`. Hinges and angles are the game's.
+@derive(Copy)
+pub struct Swing { pub p: V3, pub q: Q4 }
+
+pub fn leaf_swing(moves: u32, leaf: u32, t: f32) -> Swing {
+    let at = v3(0.0, 0.0, 0.0)
+    let turn = v3(0.0, 0.0, 0.0)
+    if leaf == 0 { return Swing { p: at, q: STILL } }
+    let one = leaf == 1
+    match moves {
+        1 => {
+            at = v3(0.016, 0.0, -0.598)
+            turn.y = 95.0
+        }
+        2 => {
+            at = v3(0.0, 0.0, if one { 1.2 } else { -1.2 })
+            turn.y = if one { -100.0 } else { 100.0 }
+        }
+        4 => {
+            at = v3(0.585, -0.115, 0.0)
+            turn.z = 85.0
+        }
+        5 => {
+            at = v3(if one { 2.886 } else { -2.886 }, 0.0, 0.0)
+            turn.y = if one { 82.0 } else { -84.0 }
+        }
+        6 => return Swing { p: v3(0.0, 0.0, 1.1 * t), q: STILL },
+        7 => {
+            at = v3(0.0, 0.0, -0.569)
+            turn.y = 135.0
+        }
+        8 => {
+            at = v3(0.145, 0.0, if one { -1.079 } else { 1.082 })
+            turn.y = if one { 160.0 } else { -160.0 }
+        }
+        9 => {
+            at = v3(-1.5, 0.0, 0.0)
+            turn.y = 95.0
+        }
+        _ => {}
+    }
+    let q = euler_q(turn.mul(t))
+    Swing { p: at.sub(at.by(q)), q: q }
+}
+
+fn recipe(shape: str) -> str {
+    for line in shape_rows().split("\n") {
+        let l = line.trim()
+        let at = l.find("|") ?? 0
+        if at > 0 && l[0..at] == shape { return l[at + 1..l.len()].clone() }
+    }
+    ""
+}
+
+fn bits_of(it: Item, i: Info) -> Vec<Bit> {
+    let o: Vec<Bit> = []
+    let lo = i.mid.sub(i.half)
+    let k = i.half.mul(0.02)
+    let leaf: u32 = 0
+    let solid = true
+    let turn = STILL
+    for piece in recipe(it.shape).split(";") {
+        let w: Vec<str> = []
+        for x in piece.split(" ") { if x.len() > 0 { w.push(x.clone()) } }
+        if w.len() == 0 { continue }
+        let n: Vec<f32> = []
+        for x in w { n.push((std.num.parse_f64(x) ?? 0.0).to_f32()) }
+        match w[0] {
+            "cm" => {
+                lo = v3(0.0, 0.0, 0.0)
+                k = v3(0.01, 0.01, 0.01)
+            }
+            "s" => {
+                lo = at3(n, 1).mul(0.01)
+                k = at3(n, 4).sub(at3(n, 1)).mul(0.0001)
+            }
+            "r" => turn = euler_q(at3(n, 1)),
+            "~" => solid = !solid,
+            "@1" => leaf = 1,
+            "@2" => leaf = 2,
+            _ => {
+                if w.len() < 8 { continue }
+                let op: u32 = match w[0] { "x" => 1, "y" => 2, "z" => 3, "o" => 4, "n" => 5, "k" => 6, "L" => 7, _ => 0 }
+                let paint = match w[7] {
+                    "A" => it.paint[0], "B" => if it.paint.len() > 1 { it.paint[1] } else { it.paint[0] }
+                    "C" => if it.paint.len() > 2 { it.paint[2] } else { it.paint[0] }, "X" => UNSEEN, _ => paint_of(w[7])
+                }
+                let a = v3(lo.x + n[1] * k.x, lo.y + n[2] * k.y, lo.z + n[3] * k.z)
+                let b = v3(lo.x + n[4] * k.x, lo.y + n[5] * k.y, lo.z + n[6] * k.z)
+                o.push(Bit { op: op, lo: a, hi: b, q: turn, paint: paint, leaf: leaf, solid: solid })
+                turn = STILL
+            }
+        }
+    }
+    o
+}
+
+fn is_hollow(shape: str) -> bool {
+    for w in hollow_shapes().split(" ") { if w == shape { return true } }
+    false
+}
+
+/// Solid parts taken from the model itself, for doors and anything you can walk into, and its ladders.
+pub fn look_cols(it: Item, i: Info, open: bool, mut out: Vec<Col>) {
+    if !is_hollow(it.shape) && it.shape != "ladder" { return }
+    for b in bits_of(it, i) {
+        let mid = b.lo.add(b.hi).mul(0.5)
+        let half = b.hi.sub(b.lo).mul(0.5)
+        if b.op == B_LADDER {
+            let h = box_hull(mid, v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), half)
+            let p = round_part(h)
+            out.push(Col { hull: h, part: p, layer: L_LADDER, flags: 0, leaf: 0, walk: false })
+            continue
+        }
+        if !b.solid || b.op == B_CONE || !is_hollow(it.shape) || (it.moves == 3 && open && b.leaf > 0) { continue }
+        let h = box_hull(mid, v3(1.0, 0.0, 0.0).by(b.q), v3(0.0, 1.0, 0.0).by(b.q), v3(std.f32.abs(half.x), std.f32.abs(half.y), std.f32.abs(half.z)))
+        if open && b.leaf > 0 {
+            let s = leaf_swing(it.moves, b.leaf, 1.0)
+            h = h.moved(s.p, s.q)
+        }
+        let p = round_part(h)
+        out.push(Col { hull: h, part: p, layer: i.layer, flags: 0, leaf: b.leaf, walk: b.q.w > 0.999 || b.op == B_TRI })
+    }
+}
+
+fn face(mut o: Vec<f32>, b: Bit, mid: V3, p: V3, q: V3, r: V3, s: V3, n: V3) {
+    let out = n.by(b.q)
+    let c: Vec<V3> = []
+    for x in [p, q, r, s] { c.push(x.by(b.q).add(mid)) }
+    push_quad(mut o, c[0], c[1], c[2], c[3], out, b.paint)
+}
+
+/// A point on the rim of a rod or cone: `g` is the way out from its axis, `end` which end.
+fn rod_spot(axis: u32, h: V3, tip: f32, g: V3, end: f32) -> V3 {
+    let r = if end > 0.0 { tip } else { 1.0 }
+    match axis {
+        0 => v3(end * h.x, g.x * r * h.y, g.z * r * h.z)
+        2 => v3(g.x * r * h.x, g.z * r * h.y, end * h.z)
+        _ => v3(g.x * r * h.x, end * h.y, g.z * r * h.z)
+    }
+}
+
+fn bit_mesh(mut o: Vec<f32>, b: Bit) {
+    let mid = b.lo.add(b.hi).mul(0.5)
+    let h = b.hi.sub(b.lo).mul(0.5)
+    if b.op == B_BOX {
+        for a in 0u32..6 {
+            let d: f32 = if a % 2 == 0 { 1.0 } else { -1.0 }
+            let n = match a / 2 { 0 => v3(d, 0.0, 0.0), 1 => v3(0.0, d, 0.0), _ => v3(0.0, 0.0, d) }
+            let s = if a / 2 == 1 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) }
+            let t = n.cross(s)
+            let at: Vec<V3> = []
+            for e in [n.sub(s).sub(t), n.add(s).sub(t), n.add(s).add(t), n.sub(s).add(t)] { at.push(v3(e.x * h.x, e.y * h.y, e.z * h.z)) }
+            face(mut o, b, mid, at[0], at[1], at[2], at[3], n)
+        }
+        return
+    }
+    if b.op == B_TRI {
+        // Flat side at +x, point at -x.
+        let c: [V3; 3] = [v3(h.x, 0.0, -h.z), v3(h.x, 0.0, h.z), v3(-h.x, 0.0, 0.0)]
+        let up = v3(0.0, h.y, 0.0)
+        face(mut o, b, mid, c[0].add(up), c[1].add(up), c[2].add(up), c[2].add(up), v3(0.0, 1.0, 0.0))
+        face(mut o, b, mid, c[0].sub(up), c[1].sub(up), c[2].sub(up), c[2].sub(up), v3(0.0, -1.0, 0.0))
+        for i in 0u64..3 {
+            let p = c[i]
+            let q = c[(i + 1) % 3]
+            face(mut o, b, mid, p.sub(up), q.sub(up), q.add(up), p.add(up), p.add(q))
+        }
+        return
+    }
+    if b.op == B_BALL {
+        for j in 0u32..6 {
+            for i in 0u32..10 {
+                let c: Vec<V3> = []
+                for k in 0u32..4 {
+                    let a = heading((i + (if k == 1 || k == 2 { 1 } else { 0 })).to_f32() * PI / 5.0)
+                    let e = (j + (if k > 1 { 1 } else { 0 })).to_f32() * PI / 6.0
+                    let s = std.f32.sin(e)
+                    c.push(v3(a.x * s * h.x, -std.f32.cos(e) * h.y, a.z * s * h.z))
+                }
+                face(mut o, b, mid, c[0], c[1], c[2], c[3], c[0].add(c[2]))
+            }
+        }
+        return
+    }
+    // Rods and cones: an axis and two directions across it.
+    let axis: u32 = match b.op { 1 => 0, 3 => 2, _ => 1 }
+    let tip: f32 = if b.op == B_CONE { 0.02 } else { 1.0 }
+    let along = match axis { 0 => v3(1.0, 0.0, 0.0), 2 => v3(0.0, 0.0, 1.0), _ => v3(0.0, 1.0, 0.0) }
+    let n: u32 = 12
+    for i in 0..n {
+        let g = heading(i.to_f32() * 2.0 * PI / n.to_f32())
+        let k = heading((i + 1).to_f32() * 2.0 * PI / n.to_f32())
+        let m = rod_spot(axis, h, tip, g, -1.0).add(rod_spot(axis, h, tip, k, -1.0))
+        face(mut o, b, mid, rod_spot(axis, h, tip, g, -1.0), rod_spot(axis, h, tip, k, -1.0), rod_spot(axis, h, tip, k, 1.0), rod_spot(axis, h, tip, g, 1.0), m.sub(along.mul(m.dot(along))))
+        face(mut o, b, mid, rod_spot(axis, h, tip, g, 1.0), rod_spot(axis, h, tip, k, 1.0), along.mul(match axis { 0 => h.x, 2 => h.z, _ => h.y }), rod_spot(axis, h, tip, g, 1.0), along)
+        face(mut o, b, mid, rod_spot(axis, h, tip, g, -1.0), rod_spot(axis, h, tip, k, -1.0), along.mul(match axis { 0 => -h.x, 2 => -h.z, _ => -h.y }), rod_spot(axis, h, tip, g, -1.0), along.mul(-1.0))
+    }
+}
+
+/// The mesh of one leaf of an item, or with `leaf` 9 the whole thing.
+pub fn item_mesh(r: Rules, n: u64, leaf: u32) -> Vec<f32> {
+    let it = r.items[n].clone()
+    let o: Vec<f32> = []
+    for b in bits_of(it, r.info[it.kind.to_u64()]) {
+        if b.op == B_LADDER || b.paint == UNSEEN || (leaf != 9 && b.leaf != leaf) { continue }
+        bit_mesh(mut o, b)
+    }
+    o
+}

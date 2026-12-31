@@ -8,13 +8,19 @@ pub struct Player {
     pub pitch: f32
     pub ground: bool
     pub tall: f32
+    /// Noclip: flies through everything.
+    pub free: bool
+    /// Seconds until the next jump is allowed.
+    pub rest: f32
+    pub ladder: bool
 }
 
 /// What the player is asking for this frame. `x` is right, `z` is forward, both -1..1.
 @derive(Copy)
 pub struct Wish { pub x: f32, pub z: f32, pub jump: bool, pub duck: bool, pub run: bool }
 
-const BODY_R: f32 = 0.42
+
+const BODY_R: f32 = 0.48
 const STEP: f32 = 0.5
 pub const YARD_R: f32 = 55.0
 
@@ -34,7 +40,53 @@ pub fn land(x: f32, z: f32) -> f32 {
     s * (12.0 + 11.0 * h) + 0.22 * std.f32.sin(x * 0.21 + 0.8) * std.f32.sin(z * 0.17 + 2.0) + 0.05 * std.f32.sin(x * 0.63 + z * 0.41)
 }
 
+/// Noclip goes where you look, at the game's own speeds: 10 m/s, 50 running, 2 crouching.
+fn Player.fly(mut b: Player, wish: Wish, dt: f32) {
+    let right = v3(std.f32.cos(b.yaw), 0.0, -std.f32.sin(b.yaw))
+    let want = b.dir().mul(wish.z).add(right.mul(wish.x))
+    if wish.jump { want.y += 1.0 }
+    let speed: f32 = if wish.run { 50.0 } else if wish.duck { 2.0 } else { 10.0 }
+    b.v = if want.len() > 1.0 { want.norm().mul(speed) } else { want.mul(speed) }
+    b.p = b.p.add(b.v.mul(dt))
+    b.p.y = clampf(b.p.y, land(b.p.x, b.p.z) - 1.0, 120.0)
+    b.ground = false
+    b.tall += (1.8 - b.tall) * fmin(1.0, dt * 12.0)
+}
+
+/// Keeps the player outside one solid part. `o` and `yaw` say where the part's owner stands.
+fn Player.meet(mut b: Player, q: Part, o: V3, yaw: f32, feet: f32, high: f32, mut floor: f32, mut roof: f32) {
+    let m = b.p.sub(o).turn(-yaw)
+    let gap: f32 = -1000.0
+    let out = v3(0.0, 0.0, 0.0)
+    for i in 0..q.n {
+        let n = q.side(i)
+        let k = m.sub(q.foot(i)).dot(n)
+        if k > gap {
+            gap = k
+            out = n
+        }
+    }
+    if gap > BODY_R { return }
+    // Heights where the body touches the part.
+    let c = q.centre()
+    let near = if gap > 0.0 { m.sub(out.mul(gap)) } else { m }
+    let top = o.y + clampf(q.height(near.x, near.z), fmin(q.hi[0], fmin(q.hi[1], q.hi[2])), fmax(q.hi[0], fmax(q.hi[1], q.hi[2])))
+    let low = o.y + fmin(q.lo[0], fmin(q.lo[1], q.lo[2]))
+    if c.y > 0.0 && q.lo[0] != q.lo[2] { low = top - (q.hi[0] - q.lo[0]) }
+    if top <= feet + STEP {
+        if gap < 0.2 { floor = fmax(floor, top) }
+    } else if low >= feet + high * 0.75 {
+        if gap < 0.2 { roof = fmin(roof, low) }
+    } else if BODY_R - gap < 0.7 { b.p = b.p.add(out.turn(yaw).mul(BODY_R - gap)) }
+}
+
 pub fn Player.step(mut b: Player, w: World, r: Rules, wish: Wish, dt: f32) {
+    b.rest = fmax(0.0, b.rest - dt)
+    if b.free {
+        b.fly(wish, dt)
+        b.keep_in()
+        return
+    }
     let f = heading(b.yaw)
     let right = v3(f.z, 0.0, -f.x)
     let want = f.mul(wish.z).add(right.mul(wish.x))
@@ -46,9 +98,18 @@ pub fn Player.step(mut b: Player, w: World, r: Rules, wish: Wish, dt: f32) {
     b.v.x += (want.x * speed - b.v.x) * grip
     b.v.z += (want.z * speed - b.v.z) * grip
     b.v.y -= 24.5 * dt
-    if wish.jump && b.ground {
-        b.v.y = 7.8
+    if b.ladder && !wish.jump {
+        // Pushing forwards climbs, or goes down when looking at your feet.
+        b.v.y = wish.z * (if b.pitch < -0.6 { -2.8 } else { 2.8 })
+        if !b.ground {
+            b.v.x *= 0.5
+            b.v.z *= 0.5
+        }
+    }
+    if wish.jump && (b.ground || b.ladder) && b.rest <= 0.0 {
+        b.v.y = if b.ladder { 4.0 } else { 9.0 }
         b.ground = false
+        b.rest = 0.5
     }
     b.p = b.p.add(v3(b.v.x * dt, 0.0, b.v.z * dt))
     let feet = b.p.y
@@ -56,38 +117,22 @@ pub fn Player.step(mut b: Player, w: World, r: Rules, wish: Wish, dt: f32) {
     let floor = land(b.p.x, b.p.z)
     let roof: f32 = 1000.0
     let high = b.tall
+    b.ladder = false
+    let me = post_hull(b.p.add(v3(0.0, high * 0.5, 0.0)), 0.45, high * 0.5)
     for o in w.ps {
         let d = o.p.sub(b.p)
-        if d.x * d.x + d.z * d.z > 20.0 || std.f32.abs(d.y) > 7.0 { continue }
-        for q in r.parts[solid_at(o.form, o.grade)] {
-            let m = b.p.sub(o.p).turn(-o.yaw)
-            let gap: f32 = -1000.0
-            let out = v3(0.0, 0.0, 0.0)
-            for i in 0..q.n {
-                let n = q.side(i)
-                let k = m.sub(q.foot(i)).dot(n)
-                if k > gap {
-                    gap = k
-                    out = n
-                }
+        let k = body_of(o)
+        let reach = r.size[k] + 2.0
+        if d.dot(d) > reach * reach { continue }
+        let level = std.f32.abs(o.q.x) + std.f32.abs(o.q.z) < 0.01
+        for c in r.cols[k] {
+            if c.layer == L_LADDER {
+                if c.hull.moved(o.p, o.q).overlaps(me) { b.ladder = true }
+                continue
             }
-            if gap > BODY_R { continue }
-            // Heights where the body touches the part.
-            let c = q.centre()
-            let near = if gap > 0.0 { m.sub(out.mul(gap)) } else { m }
-            let top = o.p.y + clampf(q.height(near.x, near.z), fmin(q.hi[0], fmin(q.hi[1], q.hi[2])), fmax(q.hi[0], fmax(q.hi[1], q.hi[2])))
-            let low = o.p.y + fmin(q.lo[0], fmin(q.lo[1], q.lo[2]))
-            if c.y > 0.0 && q.lo[0] != q.lo[2] {
-                let k = (top - o.p.y) - (q.hi[0] - q.lo[0])
-                low = o.p.y + k
-            }
-            if top <= feet + STEP {
-                if gap < 0.2 { floor = fmax(floor, top) }
-            } else if low >= feet + high * 0.75 {
-                if gap < 0.2 { roof = fmin(roof, low) }
-            } else {
-                let push = out.turn(o.yaw).mul(BODY_R - gap)
-                if BODY_R - gap < 0.6 { b.p = b.p.add(push) }
+            if c.layer & (L_BUILD | L_THING | 1) == 0 { continue }
+            if level && c.walk { b.meet(c.part, o.p, o.q.yaw(), feet, high, mut floor, mut roof) } else {
+                b.meet(round_part(c.hull.moved(v3(0.0, 0.0, 0.0), o.q)), o.p, 0.0, feet, high, mut floor, mut roof)
             }
         }
     }
@@ -96,7 +141,7 @@ pub fn Player.step(mut b: Player, w: World, r: Rules, wish: Wish, dt: f32) {
         b.p.y = fmax(feet, roof - high)
         b.v.y = 0.0
     }
-    if b.p.y <= floor || (b.ground && b.v.y <= 0.0 && b.p.y - floor < 0.4) {
+    if b.p.y <= floor || (b.ground && b.v.y <= 0.0 && b.p.y - floor < 0.4 && !b.ladder) {
         // Climb steps smoothly instead of snapping.
         b.p.y = if floor > feet { fmin(floor, feet + dt * 8.0) } else { floor }
         b.v.y = 0.0
@@ -105,6 +150,10 @@ pub fn Player.step(mut b: Player, w: World, r: Rules, wish: Wish, dt: f32) {
     let tall: f32 = if wish.duck { 1.2 } else { 1.8 }
     if tall > b.tall && b.p.y + tall > roof { tall = b.tall }
     b.tall += (tall - b.tall) * fmin(1.0, dt * 12.0)
+    b.keep_in()
+}
+
+fn Player.keep_in(mut b: Player) {
     let far = std.f32.sqrt(b.p.x * b.p.x + b.p.z * b.p.z)
     if far > YARD_R {
         b.p.x *= YARD_R / far

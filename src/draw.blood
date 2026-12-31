@@ -2,6 +2,9 @@
 namespace yard
 
 const SLOT_GHOST: u32 = 140
+const SLOT_ICON: u32 = 141
+/// Deployables' meshes start here, three to an item: the still part and two that move.
+const ITEM_MESH: u32 = 200
 const SHADOW_HALF: f32 = 24.0
 
 pub struct Eye { pub at: V3, pub r: V3, pub t: V3, pub f: V3, pub fov: f32 }
@@ -57,32 +60,117 @@ fn Game.uniforms(g: Game, e: Eye, aspect: f32) -> Vec<f32> {
 /// Grass, minus what would grow through a foundation.
 fn Game.mown(g: Game) -> Vec<f32> {
     let o: Vec<f32> = []
-    for i in 0..g.grass.len() / 8 {
-        let q = v3(g.grass[i * 8], 0.0, g.grass[i * 8 + 2])
+    for i in 0..g.grass.len() / 12 {
+        let q = v3(g.grass[i * 12], 0.0, g.grass[i * 12 + 2])
         let keep = true
         for p in g.world.ps {
-            if p.p.y > 4.0 { continue }
-            let m = q.sub(p.p).turn(-p.yaw)
-            if std.f32.abs(m.x) < 1.7 && std.f32.abs(m.z - (if p.kind == K_TRIFOUND { 1.3 } else { 0.0 })) < 1.7 && is_found(p.kind) { keep = false }
+            if p.p.y > 4.0 || !is_found(p.kind) { continue }
+            let m = q.sub(p.p).turn(-p.q.yaw())
+            if std.f32.abs(m.x) < 1.7 && std.f32.abs(m.z - (if p.kind == K_TRIFOUND { 1.3 } else { 0.0 })) < 1.7 { keep = false }
         }
-        if keep { for k in 0u64..8 { o.push(g.grass[i * 8 + k]) } }
+        if keep { for k in 0u64..12 { o.push(g.grass[i * 12 + k]) } }
     }
     o
+}
+
+/// Has an item's three meshes made and sent the first time it is needed.
+fn Game.made(mut g: Game, item: u32) needs { Host } {
+    if g.meshes.len() == 0 { g.meshes = Vec.filled<u8>(g.rules.items.len() * 3, 0) }
+    let at = item.to_u64() * 3
+    if g.meshes[at] != 0 { return }
+    for leaf in 0u32..3 {
+        let m = item_mesh(g.rules, item.to_u64(), leaf)
+        g.meshes[at + leaf.to_u64()] = if m.len() > 0 { 1 } else { 2 }
+        if m.len() > 0 { Host.mesh(ITEM_MESH + item * 3 + leaf, m) }
+    }
+}
+
+/// Every mesh to draw this frame, with its copies.
+struct Batch { ids: Vec<u32>, lists: Vec<Vec<f32>>, at: Vec<u32> }
+
+fn Batch.put(mut b: Batch, id: u32, p: V3, roll: f32, q: Q4, fade: f32, guide: f32, seed: f32) {
+    if b.at[id.to_u64()] == 0 {
+        b.ids.push(id)
+        b.lists.push([])
+        b.at[id.to_u64()] = b.ids.len().to_u32()
+    }
+    push_inst(mut b.lists[b.at[id.to_u64()].to_u64() - 1], p, roll, q, 1.0, fade, guide, seed)
+}
+
+fn Game.show_piece(mut g: Game, mut b: Batch, x: Piece, at: Swing, fade: f32, seed: f32) needs { Host } {
+    if x.is_block() {
+        b.put(solid_at(x.form, x.grade).to_u32(), at.p, 0.0, at.q, fade, 0.0, seed)
+        return
+    }
+    g.made(x.item)
+    let moves = g.rules.items[x.item.to_u64()].moves
+    for leaf in 0u32..3 {
+        if g.meshes[(x.item * 3 + leaf).to_u64()] != 1 { continue }
+        let id = ITEM_MESH + x.item * 3 + leaf
+        let t = ease(x.swing)
+        let s = leaf_swing(moves, leaf, t)
+        b.put(id, at.p.add(s.p.by(at.q)), if moves == 3 && leaf > 0 { t } else { 0.0 }, at.q.mul(s.q), fade, 0.0, seed)
+    }
+}
+
+/// Draws one item on its own for the inventory.
+fn Game.icon(mut g: Game, item: u32) needs { Host } {
+    g.made(item)
+    let m = item_mesh(g.rules, item.to_u64(), 9)
+    if m.len() == 0 { return }
+    let lo = v3(m[0], m[1], m[2])
+    let hi = lo
+    for i in 0..m.len() / 9 {
+        let p = v3(m[i * 9], m[i * 9 + 1], m[i * 9 + 2])
+        lo = v3(fmin(lo.x, p.x), fmin(lo.y, p.y), fmin(lo.z, p.z))
+        hi = v3(fmax(hi.x, p.x), fmax(hi.y, p.y), fmax(hi.z, p.z))
+    }
+    let size = hi.sub(lo)
+    // Flat things are seen from their flat side.
+    let from = if size.x < size.z * 0.4 { v3(1.0, 0.25, 0.45) } else if size.y < fmin(size.x, size.z) * 0.25 { v3(0.45, 1.0, 0.8) } else { v3(0.55, 0.45, 1.0) }
+    let f = from.norm().mul(-1.0)
+    let r = v3(0.0, 1.0, 0.0).cross(f).norm()
+    let t = f.cross(r)
+    let mid = lo.add(hi).mul(0.5)
+    let half: f32 = 0.01
+    for i in 0..m.len() / 9 {
+        let p = v3(m[i * 9], m[i * 9 + 1], m[i * 9 + 2]).sub(mid)
+        half = fmax(half, fmax(std.f32.abs(p.dot(r)), std.f32.abs(p.dot(t))))
+    }
+    let eye = mid.sub(f.mul(size.len() + 1.0))
+    let u: Vec<f32> = []
+    for x in flat_lens(half * 1.06, size.len() * 2.0 + 2.0).mul(view_of(eye, r, t, f)).m { u.push(x) }
+    // A shadow map that covers nothing.
+    for i in 0u32..16 { u.push(match i { 12 => 5.0, 15 => 1.0, _ => 0.0 }) }
+    put4(mut u, eye.x, eye.y, eye.z, 0.0)
+    let sun = r.mul(-0.4).add(t.mul(0.8)).sub(f.mul(0.6)).norm()
+    put4(mut u, sun.x, sun.y, sun.z, 0.0)
+    while u.len() < 80 { u.push(0.0) }
+    let one: Vec<f32> = []
+    push_inst(mut one, v3(0.0, 0.0, 0.0), 0.0, STILL, 1.0, 0.0, 0.0, 0.0)
+    Host.inst(SLOT_ICON, one)
+    Host.state(GL_WRITE)
+    Host.pass(2)
+    Host.paint(P_MAIN, u)
+    for leaf in 0u32..3 { if g.meshes[(item * 3 + leaf).to_u64()] == 1 { Host.draw(ITEM_MESH + item * 3 + leaf, SLOT_ICON) } }
+    Host.icon(item)
 }
 
 fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
     let aspect = fmax(w, 1.0) / fmax(h, 1.0)
     let e = g.camera(aspect)
     let u = g.uniforms(e, aspect)
-    let many = SHAPES * GRADES
-    let lists: Vec<Vec<f32>> = []
-    for i in 0..many { lists.push([]) }
+    let b = Batch { ids: [], lists: [], at: Vec.filled<u32>(ITEM_MESH.to_u64() + g.rules.items.len() * 3, 0) }
     for i in 0..g.world.ps.len() {
-        let p = g.world.ps[i]
-        push_inst(mut lists[solid_at(p.form, p.grade)], p.p, p.yaw, 1.0, 0.0, 0.0, i.to_f32())
+        let x = g.world.ps[i]
+        let at = g.world.pose(g.rules, i)
+        g.show_piece(mut b, x, at, 0.0, i.to_f32())
     }
-    for d in g.falling { push_inst(mut lists[solid_at(d.x.form, d.x.grade)], d.x.p.sub(v3(0.0, d.t * d.t * 7.0, 0.0)), d.x.yaw + d.t * 0.3, 1.0, d.t, 0.0, 0.0) }
-    for i in 0..many { Host.inst(i, lists[i.to_u64()]) }
+    for i in 0..g.falling.len() {
+        let d = g.falling[i]
+        g.show_piece(mut b, d.x, Swing { p: d.x.p.sub(v3(0.0, d.t * d.t * 7.0, 0.0)), q: yaw_q(d.t * 0.3).mul(d.x.q) }, d.t, 0.0)
+    }
+    for i in 0..b.ids.len() { Host.inst(b.ids[i], b.lists[i]) }
     if g.mow {
         Host.inst(X_GRASS, g.mown())
         g.mow = false
@@ -90,31 +178,37 @@ fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
     Host.state(GL_WRITE | GL_NUDGE)
     Host.pass(1)
     Host.paint(P_SHADOW, u)
-    for i in 0..many { if lists[i.to_u64()].len() > 0 { Host.draw(i, i) } }
+    for i in b.ids { Host.draw(i, i) }
     Host.draw(X_TREE, X_TREE)
     Host.draw(X_ROCK, X_ROCK)
     Host.state(GL_WRITE | GL_CULL)
     Host.pass(0)
     Host.paint(P_MAIN, u)
-    for i in 0..many { if lists[i.to_u64()].len() > 0 { Host.draw(i, i) } }
+    for i in b.ids { if i < ITEM_MESH { Host.draw(i, i) } }
     Host.draw(X_LAND, X_LAND)
     Host.draw(X_ROCK, X_ROCK)
     Host.draw(X_TREE, X_TREE)
     Host.state(GL_WRITE)
+    for i in b.ids { if i >= ITEM_MESH { Host.draw(i, i) } }
     Host.draw(X_GRASS, X_GRASS)
     Host.paint(P_SKY, u)
     Host.sky()
     if !g.playing() { return }
-    if g.slot == 0 && g.aim.show && !g.ring {
+    if g.aim.show && !g.ring && g.has_piece() {
         let o: Vec<f32> = []
-        push_inst(mut o, g.aim.p, g.aim.yaw, 1.0, 0.0, if g.aim.err == E_OK { 1.0 } else { 2.0 }, 0.0)
+        push_inst(mut o, g.aim.p, 0.0, g.aim.q, 1.0, 0.0, if g.aim.err == E_OK { 1.0 } else { 2.0 }, 0.0)
         Host.inst(SLOT_GHOST, o)
         Host.state(GL_BLEND | GL_CULL)
         u[42] = 1.0
         Host.paint(P_MAIN, u)
-        Host.draw(g.plan_kind * GRADES, SLOT_GHOST)
+        let x = g.hand()
+        if x.item == BLOCK { Host.draw(x.kind * GRADES, SLOT_GHOST) } else {
+            g.made(x.item)
+            for leaf in 0u32..3 { if g.meshes[(x.item * 3 + leaf).to_u64()] == 1 { Host.draw(ITEM_MESH + x.item * 3 + leaf, SLOT_GHOST) } }
+        }
         u[42] = 0.0
     }
+    if g.slot > 1 { return }
     // What you are holding, drawn over everything.
     u[40] = 9.0
     u[41] = if g.slot == 1 { g.swing } else { 0.0 }

@@ -40,7 +40,8 @@
 
   // ── WebGL ────────────────────────────────────────────────────────────────────────────────────
   const SHADE = 2048;
-  let progs, meshes, slots, vaos, blank, shadeFbo, cur;
+  const PIC = 192;
+  let progs, meshes, slots, vaos, blank, shadeFbo, picFbo, cur;
   const resetGl = () => {
     progs = []; meshes = []; slots = []; vaos = new Map();
     blank = gl.createVertexArray();
@@ -52,6 +53,14 @@
     shadeFbo = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadeFbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
+    picFbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, picFbo);
+    for (const [at, kind] of [[gl.COLOR_ATTACHMENT0, gl.RGBA8], [gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24]]) {
+      const rb = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, rb);
+      gl.renderbufferStorage(gl.RENDERBUFFER, kind, PIC, PIC);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, at, gl.RENDERBUFFER, rb);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
     gl.frontFace(gl.CW); // x right, y up, z forward
@@ -64,14 +73,14 @@
     return s;
   };
   const vaoOf = (mesh, slot) => {
-    const key = mesh * 1000 + slot;
+    const key = mesh * 4096 + slot;
     if (vaos.has(key)) return vaos.get(key);
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, meshes[mesh].buf);
     [[3, 0], [3, 12], [2, 24], [1, 32]].forEach(([n, at], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 36, at); });
     gl.bindBuffer(gl.ARRAY_BUFFER, slots[slot].buf);
-    for (const i of [4, 5]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, (i - 4) * 16); gl.vertexAttribDivisor(i, 1); }
+    for (const i of [4, 5, 6]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 48, (i - 4) * 16); gl.vertexAttribDivisor(i, 1); }
     vaos.set(key, vao);
     return vao;
   };
@@ -91,6 +100,8 @@
     if (touch) return;
     try { view.requestPointerLock()?.catch?.(() => {}); } catch {}
   };
+  const pics = document.head.appendChild(document.createElement('style'));
+  const big = document.createElement('canvas'); big.width = big.height = PIC;
   const env = {
     h_log: (p, n) => console.log(text(p, n)),
     h_prog: (id, vp, vn, fp, fn) => {
@@ -108,13 +119,13 @@
     },
     h_inst: (slot, p, n) => {
       const s = slots[slot] ??= { buf: gl.createBuffer(), n: 0 };
-      s.n = (n >>> 0) / 8;
+      s.n = (n >>> 0) / 12;
       if (!s.n) return;
       gl.bindBuffer(gl.ARRAY_BUFFER, s.buf); gl.bufferData(gl.ARRAY_BUFFER, nums(p, n), gl.DYNAMIC_DRAW);
     },
     h_pass: (target) => {
-      gl.bindFramebuffer(gl.FRAMEBUFFER, target ? shadeFbo : null);
-      gl.viewport(0, 0, target ? SHADE : view.width, target ? SHADE : view.height);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, [null, shadeFbo, picFbo][target]);
+      gl.viewport(0, 0, ...[[view.width, view.height], [SHADE, SHADE], [PIC, PIC]][target]);
       gl.depthMask(true);
       gl.clear(gl.DEPTH_BUFFER_BIT | gl.COLOR_BUFFER_BIT);
     },
@@ -128,6 +139,16 @@
       if (!slots[slot]?.n || !meshes[mesh]) return;
       gl.bindVertexArray(vaoOf(mesh, slot));
       gl.drawArraysInstanced(gl.TRIANGLES, 0, meshes[mesh].n, slots[slot].n);
+    },
+    // The picture just drawn becomes a CSS background for `.ic-<id>`, at half size for smooth edges.
+    h_icon: (id) => {
+      const px = new Uint8Array(PIC * PIC * 4);
+      gl.readPixels(0, 0, PIC, PIC, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      big.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(px.buffer), PIC), 0, 0);
+      const small = document.createElement('canvas'); small.width = small.height = PIC / 2;
+      const c = small.getContext('2d');
+      c.imageSmoothingQuality = 'high'; c.scale(1, -1); c.drawImage(big, 0, -PIC / 2, PIC / 2, PIC / 2);
+      small.toBlob((b) => { if (b) pics.sheet.insertRule(`.ic-${id}{background-image:url(${URL.createObjectURL(b)})}`); });
     },
     h_sky: () => { gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLES, 0, 3); },
     h_html: (ip, inn, p, n) => { $(text(ip, inn)).innerHTML = text(p, n); },
@@ -152,7 +173,7 @@
   ex.__wasm_call_ctors?.();
   resetGl();
   game = call('by_boot');
-  for (const k of ['set2', 'base2']) { const v = get(k); if (v) call('by_load', game, k, v); }
+  for (const ks of [['set3', 'set2'], ['base3', 'base2'], ['belt3']]) { const k = ks.find(get); if (k) call('by_load', game, k, get(k)); }
 
   view.addEventListener('webglcontextlost', (e) => e.preventDefault());
   view.addEventListener('webglcontextrestored', () => { resetGl(); call('by_regpu', game); });
@@ -164,12 +185,14 @@
     if (was && !locked && wantLock) call('by_ui', game, 'pause');
   });
   addEventListener('keydown', (e) => {
-    if (e.target.matches?.('input') || e.metaKey || e.altKey) return;
+    const typing = e.target.matches?.('input[type=search]');
+    if (typing && e.code !== 'Tab' && e.code !== 'Escape' || e.metaKey || e.altKey) return;
+    if (typing) e.target.blur();
     if (app.classList.contains('playing') && (['Space', 'Tab'].includes(e.code) || e.code.startsWith('Arrow') || e.ctrlKey)) e.preventDefault();
     if (!e.repeat) call('by_key', game, e.code, 1);
   });
   addEventListener('keyup', (e) => call('by_key', game, e.code, 0));
-  addEventListener('blur', () => { for (const k of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'KeyC', 'ControlLeft']) call('by_key', game, k, 0); });
+  addEventListener('blur', () => { for (const k of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'KeyC', 'KeyE', 'ControlLeft']) call('by_key', game, k, 0); });
   // Crouch is Ctrl in the game, and Ctrl+W closes a tab: ask first.
   addEventListener('beforeunload', (e) => { if (locked) e.preventDefault(); });
   addEventListener('contextmenu', (e) => { if (e.target === view || app.classList.contains('playing')) e.preventDefault(); });
@@ -211,7 +234,30 @@
     b.blur?.();
     call('by_ui', game, b.dataset.a);
   });
-  app.addEventListener('input', (e) => { if (e.target.dataset.i) call('by_set', game, e.target.dataset.i, +e.target.value); });
+  app.addEventListener('input', (e) => {
+    const { i, t } = e.target.dataset;
+    if (i) call('by_set', game, i, +e.target.value);
+    if (t) { call('by_text', game, t, e.target.value); $('grid').scrollTop = 0; }
+  });
+  // The inventory: hover and press a number, click, or drag to and from the belt.
+  $('bag').addEventListener('pointerover', (e) => call('by_ui', game, 'over:' + (e.target.closest('[data-over]')?.dataset.over ?? 9999)));
+  $('bag').addEventListener('pointerleave', () => call('by_ui', game, 'over:9999'));
+  $('tabs').addEventListener('click', () => { $('find').value = ''; call('by_text', game, 'find', ''); $('grid').scrollTop = 0; });
+  let dragged = '';
+  app.addEventListener('dragstart', (e) => {
+    const b = e.target.closest?.('[data-drag]');
+    if (!b) return;
+    dragged = b.dataset.drag; e.dataTransfer.setData('text/plain', dragged);
+    const r = b.firstElementChild.getBoundingClientRect(); e.dataTransfer.setDragImage(b.firstElementChild, r.width / 2, r.height / 2);
+  });
+  app.addEventListener('dragover', (e) => { if (dragged) e.preventDefault(); });
+  app.addEventListener('drop', (e) => {
+    if (!dragged) return;
+    e.preventDefault();
+    call('by_ui', game, `drop:${dragged},${e.target.closest('[data-slot]')?.dataset.slot ?? 9}`);
+    dragged = '';
+  });
+  addEventListener('dragend', () => { dragged = ''; });
   for (const b of document.querySelectorAll('[data-k]')) {
     b.addEventListener('pointerdown', () => call('by_key', game, b.dataset.k, 1));
     for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, () => call('by_key', game, b.dataset.k, 0));

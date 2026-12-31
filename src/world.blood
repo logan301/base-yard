@@ -1,12 +1,19 @@
-/// The base being built: joints between pieces, stability and collapse, and where a new piece may go.
+/// The base being built: joints between pieces, stability and collapse, and what rests on what.
+/// Where a new piece may go is in `place.blood`.
 namespace yard
+
+/// The `item` of a building block.
+pub const BLOCK: u32 = 9999
+pub const NOBODY: u64 = 999999
 
 @derive(Copy)
 pub struct Piece {
+    /// Its row in the rules: the block kind, or the profile a deployable shares.
     pub kind: u32
+    pub item: u32
     pub grade: u32
     pub p: V3
-    pub yaw: f32
+    pub q: Q4
     pub stab: f32
     /// Joints away from the ground, starting at 1 for a foundation.
     pub far: u32
@@ -16,16 +23,40 @@ pub struct Piece {
     pub fresh: f32
     /// Which mesh it is showing: usually its own kind.
     pub form: u32
+    pub open: bool
+    /// How far open it is right now, 0 to 1.
+    pub swing: f32
+    pub id: u32
+    /// The piece it stands on, and whether it is fixed to it.
+    pub host: u32
+    pub kin: bool
+    pub leaf: u32
+    pub waiting: bool
+    pub dead: bool
 }
 
 pub fn piece(kind: u32, grade: u32, p: V3, yaw: f32) -> Piece {
-    Piece { kind: kind, grade: grade, p: p, yaw: yaw, stab: 0.0, far: UNKNOWN, strikes: 0, age: 0.0, fresh: 0.0, form: kind }
+    Piece {
+        kind: kind, item: BLOCK, grade: grade, p: p, q: yaw_q(yaw), stab: 0.0, far: UNKNOWN, strikes: 0, age: 0.0, fresh: 0.0, form: kind
+        open: false, swing: 0.0, id: 0, host: 0, kin: false, leaf: 0, waiting: false, dead: false
+    }
 }
+
+pub fn thing(r: Rules, item: u32, p: V3, q: Q4) -> Piece {
+    let o = piece(r.items[item.to_u64()].kind, 0, p, 0.0)
+    o.item = item
+    o.q = q
+    o
+}
+
+pub fn Piece.is_block(p: Piece) -> bool { p.item == BLOCK }
+/// Its place in the lists of what blocks what.
+pub fn Piece.who(p: Piece) -> u64 { if p.is_block() { p.kind.to_u64() } else { p.item.to_u64() + 22 } }
 
 @derive(Copy)
 pub struct Link { pub sock: u32, pub other: u64, pub osock: u32 }
 
-pub struct World { pub ps: Vec<Piece>, pub links: Vec<Vec<Link>>, pub queue: Vec<u64>, pub fell: Vec<Piece> }
+pub struct World { pub ps: Vec<Piece>, pub links: Vec<Vec<Link>>, pub queue: Vec<u64>, pub fell: Vec<Piece>, pub ids: u32, pub houses: Vec<u32> }
 
 const UNKNOWN: u32 = 100000
 /// The game's own settings: below 5% a piece gets ten chances, then falls.
@@ -35,51 +66,61 @@ const ACCURACY: f32 = 0.001
 /// Blocks can be demolished, rotated or flipped for ten minutes.
 pub const GRACE: f32 = 600.0
 
-pub const E_OK: u32 = 0
-pub const E_NOTHING: u32 = 1
-pub const E_ABOVE: u32 = 2
-pub const E_BURIED: u32 = 3
-pub const E_WALLS: u32 = 4
-pub const E_FAR: u32 = 5
-pub const E_SPACE: u32 = 6
-pub const E_PLAYER: u32 = 7
-pub const E_CLOSE: u32 = 8
-pub const E_WEAK: u32 = 9
-pub const E_ANGLE: u32 = 10
-
-pub fn why(e: u32) -> str {
-    match e {
-        1 => "Nothing to attach to", 2 => "Not in terrain", 3 => "Blocked by terrain", 4 => "Placing through walls", 5 => "Too far away"
-        6 => "Not enough space", 7 => "Blocked by player", 8 => "Too close to another building", 9 => "Not stable enough", 10 => "Invalid angle"
-        _ => ""
-    }
-}
-
-/// Where the piece in hand would go, and what is stopping it.
-@derive(Copy)
-pub struct Aim { pub show: bool, pub err: u32, pub p: V3, pub yaw: f32 }
-
-pub struct Body { pub eye: V3, pub dir: V3, pub feet: V3, pub tall: f32 }
-
-pub fn World.new() -> World { World { ps: [], links: [], queue: [], fell: [] } }
+pub fn World.new() -> World { World { ps: [], links: [], queue: [], fell: [], ids: 0, houses: [] } }
 
 pub fn World.clear(mut w: World) {
     w.ps.clear()
     w.links.clear()
     w.queue.clear()
     w.fell.clear()
+    w.houses.clear()
 }
 
-// ── Joints ────────────────────────────────────────────────────────────────────────────────────
+pub fn World.find(w: World, id: u32) -> u64 {
+    if id == 0 { return NOBODY }
+    for i in 0..w.ps.len() { if w.ps[i].id == id && !w.ps[i].dead { return i } }
+    NOBODY
+}
 
-fn World.taken(w: World, i: u64, s: u32, r: Rules) -> bool {
+/// Which list of solid parts a piece has at the moment.
+pub fn body_of(p: Piece) -> u64 {
+    if p.is_block() { return solid_at(p.form, p.grade) }
+    (SHAPES * GRADES + p.item * 2 + (if p.open { 1 } else { 0 })).to_u64()
+}
+
+/// Where a piece is drawn: something fixed to a door follows it round.
+pub fn World.pose(w: World, r: Rules, i: u64) -> Swing {
+    let p = w.ps[i]
+    let still = Swing { p: p.p, q: p.q }
+    if !p.kin || p.leaf == 0 { return still }
+    let h = w.find(p.host)
+    if h == NOBODY || w.ps[h].swing <= 0.0 { return still }
+    let o = w.ps[h]
+    let s = leaf_swing(r.items[o.item.to_u64()].moves, p.leaf, ease(o.swing))
+    let at = p.p.sub(o.p).by(o.q.back())
+    Swing { p: at.by(s.q).add(s.p).by(o.q).add(o.p), q: o.q.mul(s.q).mul(o.q.back()).mul(p.q) }
+}
+
+/// Doors start quickly and settle slowly.
+pub fn ease(t: f32) -> f32 {
+    let k = 1.0 - clampf(t, 0.0, 1.0)
+    1.0 - k * k * k
+}
+
+// ── Joints ─────────────────────────────────────────────────────────────
+
+pub fn World.taken(w: World, i: u64, s: u32, r: Rules) -> bool {
     if !r.socks[w.ps[i].kind.to_u64()][s.to_u64()].single { return false }
+    w.used(i, s)
+}
+
+fn World.used(w: World, i: u64, s: u32) -> bool {
     for l in w.links[i] { if l.sock == s { return true } }
     false
 }
 
 /// Taken, as far as aiming goes: a floor halfway up a wall has no room for a wall on that edge either.
-fn World.busy(w: World, i: u64, s: u32, r: Rules) -> bool {
+pub fn World.busy(w: World, i: u64, s: u32, r: Rules) -> bool {
     if w.taken(i, s, r) { return true }
     let also = r.socks[w.ps[i].kind.to_u64()][s.to_u64()].busy_with
     if also == NO_SOCK { return false }
@@ -93,17 +134,20 @@ fn World.busy(w: World, i: u64, s: u32, r: Rules) -> bool {
 fn World.join(mut w: World, i: u64, r: Rules) {
     let a = w.ps[i]
     let ka = a.kind.to_u64()
+    let any = false
+    for s in r.socks[ka] { if s.ty != J_GROUND && s.ty != J_FREE { any = true } }
+    if !any { return }
     for j in 0..w.ps.len() {
         let b = w.ps[j]
         let d = b.p.sub(a.p)
-        if j == i || d.dot(d) > 64.0 { continue }
+        if j == i || b.dead || d.dot(d) > 64.0 { continue }
         let kb = b.kind.to_u64()
         for m in 0..r.socks[ka].len() {
             let sa = r.socks[ka][m]
-            if sa.ty == J_GROUND { continue }
+            if sa.ty == J_GROUND || sa.ty == J_FREE { continue }
             for n in 0..r.socks[kb].len() {
                 let sb = r.socks[kb][n]
-                if !sa.meets(a.p, a.yaw, sb, b.p, b.yaw) { continue }
+                if !sa.meets(a.p, a.q, sb, b.p, b.q) { continue }
                 if w.taken(i, m.to_u32(), r) || w.taken(j, n.to_u32(), r) { continue }
                 w.links[i].push(Link { sock: m.to_u32(), other: j, osock: n.to_u32() })
                 w.links[j].push(Link { sock: n.to_u32(), other: i, osock: m.to_u32() })
@@ -130,81 +174,115 @@ fn World.unjoin(mut w: World, i: u64, r: Rules) {
 /// Walls along the side of a roof become triangles, and ramps on floors lose their lower half.
 fn World.reform(mut w: World, i: u64, r: Rules) {
     let p = w.ps[i]
+    if !p.is_block() { return }
     let form = p.kind
     if p.kind == K_RAMP {
-        for l in w.links[i] {
-            let s = r.socks[p.kind.to_u64()][l.sock.to_u64()]
-            if s.joint == 3 || s.joint == 6 || s.joint == 9 { form = F_RAMPLOW }
-        }
+        // Its upper block joint: the ramp is standing on something flat.
+        if w.used(i, 4) { form = F_RAMPLOW }
     }
     if p.kind == K_WALL {
+        // Joints 1 to 5 hold walls and floors, 6 and 7 are the wall's two ends, 8 is its middle.
+        let bare = true
+        for s in 1u32..6 { if w.used(i, s) { bare = false } }
         for l in w.links[i] {
             let o = w.ps[l.other]
-            if o.kind != K_ROOF && o.kind != K_TRIROOF { continue }
-            let s = r.socks[o.kind.to_u64()][l.osock.to_u64()]
-            // Only the middle of a roof's slanted side counts.
-            if s.ty != J_BESIDE || std.f32.abs(s.p.y - 1.5) > 0.1 || o.kind == K_TRIROOF { continue }
-            let rises = v3(0.0, 0.0, -1.0).turn(o.yaw).dot(heading(p.yaw))
-            let f = if rises > 0.0 { F_WALLTRI } else { F_WALLTRI2 }
-            form = if form == K_WALL || form == f { f } else { K_WALL }
+            if !bare || l.sock != 8 || (o.kind != K_ROOF && o.kind != K_TRIROOF) { continue }
+            let k = heading(p.q.yaw()).dot(heading(o.q.yaw()))
+            let near = if o.kind == K_ROOF { 0.98481 } else { 0.76604 }
+            if k > near && !w.used(i, 6) { form = F_WALLTRI2 }
+            if k < -near && !w.used(i, 7) { form = F_WALLTRI }
         }
     }
     w.ps[i].form = form
 }
 
-// ── Stability ─────────────────────────────────────────────────────────────────────────────────
+// ── Stability ────────────────────────────────────────────────────────────
 
 pub fn World.check(mut w: World, i: u64) {
-    for q in w.queue { if q == i { return } }
+    if w.ps[i].waiting || w.ps[i].dead { return }
+    w.ps[i].waiting = true
     w.queue.push(i)
 }
 
-/// The piece holding up joint `s` of piece `i`: of everything joined there, the one nearest the ground.
-fn World.holder(w: World, i: u64, s: u32, r: Rules) -> Option<u64> {
-    let best: Option<u64> = .None
+fn Sock.holds(s: Sock) -> bool { s.male && (s.ty == J_SNAP || s.ty == J_PROP) }
+
+/// The piece holding up joint `s` of piece `i`: of everything joined there but `skip`, the one nearest the ground.
+fn World.holder(w: World, i: u64, s: u32, r: Rules, skip: u64) -> u64 {
+    let best = NOBODY
     let far: u32 = UNKNOWN + 1
     for l in w.links[i] {
-        if l.sock != s || l.other == i { continue }
+        if l.sock != s || l.other == i || l.other == skip { continue }
         let o = w.ps[l.other]
         if r.socks[o.kind.to_u64()][l.osock.to_u64()].no_stab { continue }
         if o.far < far {
             far = o.far
-            best = .Some(l.other)
+            best = l.other
         }
     }
     best
 }
 
-fn World.weigh(w: World, i: u64, r: Rules, mut far: u32) -> f32 {
-    let k = w.ps[i].kind
-    if is_found(k) {
+/// How well `i` would stand without `skip`, going by what its neighbours were last worth.
+fn World.leans(w: World, i: u64, r: Rules, skip: u64, mut far: u32) -> f32 {
+    let k = w.ps[i].kind.to_u64()
+    if r.info[k].stab == 2 {
         far = 1
         return 1.0
     }
     far = UNKNOWN
     let sum: f32 = 0.0
-    for s in 0..r.socks[k.to_u64()].len() {
-        let q = r.socks[k.to_u64()][s]
-        if !q.male || (q.ty != J_SNAP && q.ty != J_PROP) { continue }
-        if w.holder(i, s.to_u32(), r) is .Some(h) {
-            sum += clampf(w.ps[h].stab, 0.0, 1.0) * q.support
-            if w.ps[h].far < UNKNOWN && w.ps[h].far + 1 < far { far = w.ps[h].far + 1 }
-        }
+    for s in 0..r.socks[k].len() {
+        let q = r.socks[k][s]
+        if !q.holds() { continue }
+        let h = w.holder(i, s.to_u32(), r, skip)
+        if h == NOBODY { continue }
+        sum += clampf(w.ps[h].stab, 0.0, 1.0) * q.support
+        if w.ps[h].far < UNKNOWN && w.ps[h].far + 1 < far { far = w.ps[h].far + 1 }
     }
     clampf(sum, 0.0, 1.0)
 }
 
-/// One round of checks, as the game does each tick. Pieces that fall end up in `fell`.
-pub fn World.step(mut w: World, r: Rules, forgive: bool) {
-    let todo = w.queue.clone()
-    w.queue.clear()
-    let gone: Vec<u64> = []
-    for i in todo {
-        if i >= w.ps.len() { continue }
+/// Stability of `i`: each piece holding it counts for what it could do without `i`'s own help.
+fn World.weigh(w: World, i: u64, r: Rules, mut far: u32) -> f32 {
+    let k = w.ps[i].kind.to_u64()
+    if r.info[k].stab == 2 {
+        far = 1
+        return 1.0
+    }
+    far = UNKNOWN
+    let sum: f32 = 0.0
+    for s in 0..r.socks[k].len() {
+        let q = r.socks[k][s]
+        if !q.holds() { continue }
+        let h = w.holder(i, s.to_u32(), r, NOBODY)
+        if h == NOBODY { continue }
+        let f: u32 = 0
+        sum += w.leans(h, r, i, mut f) * q.support
+        if f < UNKNOWN && f + 1 < far { far = f + 1 }
+    }
+    clampf(sum, 0.0, 1.0)
+}
+
+/// Works through the waiting checks in order, as the game does each tick, up to `most` of them.
+/// Pieces that fall end up in `fell`.
+pub fn World.step(mut w: World, r: Rules, most: u64, forgive: bool) {
+    let at: u64 = 0
+    let gone = false
+    while at < w.queue.len() && at < most {
+        let i = w.queue[at]
+        at += 1
+        w.ps[i].waiting = false
+        if w.ps[i].dead { continue }
+        if r.info[w.ps[i].kind.to_u64()].stab == 0 {
+            if !forgive && !w.on_ground(i, r) {
+                w.drop_piece(i, r, true)
+                gone = true
+            }
+            continue
+        }
         let far: u32 = 0
         let stab = w.weigh(i, r, mut far)
-        let changed = far != w.ps[i].far || std.f32.abs(stab - w.ps[i].stab) > ACCURACY
-        if changed {
+        if far != w.ps[i].far || std.f32.abs(stab - w.ps[i].stab) > ACCURACY {
             w.ps[i].far = far
             w.ps[i].stab = stab
             // Whatever rests on it may have changed too.
@@ -218,14 +296,16 @@ pub fn World.step(mut w: World, r: Rules, forgive: bool) {
             if w.ps[i].strikes < STRIKES {
                 w.ps[i].strikes += 1
                 w.check(i)
-            } else { gone.push(i) }
+            } else {
+                w.drop_piece(i, r, true)
+                gone = true
+            }
         } else { w.ps[i].strikes = 0 }
     }
-    gone.sort_by { a, b => b.cmp(a) }
-    for i in gone {
-        w.fell.push(w.ps[i])
-        w.remove(i, r)
-    }
+    let rest: Vec<u64> = []
+    for k in at..w.queue.len() { rest.push(w.queue[k]) }
+    w.queue = rest
+    if gone { w.tidy() }
 }
 
 /// Runs the checks until nothing changes. Returns how many pieces fell.
@@ -233,82 +313,175 @@ pub fn World.settle(mut w: World, r: Rules) -> u64 {
     let before = w.fell.len()
     for round in 0u32..4000 {
         if w.queue.len() == 0 { break }
-        w.step(r, false)
+        w.step(r, 4000, false)
     }
     w.fell.len() - before
 }
 
+/// Takes a piece out, along with anything fixed to it, and has its neighbours checked.
+fn World.drop_piece(mut w: World, i: u64, r: Rules, falls: bool) {
+    if w.ps[i].dead { return }
+    let p = w.ps[i]
+    w.ps[i].dead = true
+    w.houses.clear()
+    if falls { w.fell.push(p) }
+    w.unjoin(i, r)
+    let reach = r.size[body_of(p)] + 1.0
+    for j in 0..w.ps.len() {
+        let o = w.ps[j]
+        if o.dead { continue }
+        if o.kin && o.host == p.id {
+            w.drop_piece(j, r, falls)
+            continue
+        }
+        if r.info[o.kind.to_u64()].stab > 0 { continue }
+        let d = o.p.sub(p.p)
+        let near = reach + r.size[body_of(o)]
+        if d.dot(d) < near * near { w.check(j) }
+    }
+}
+
+/// Closes the gaps left by pieces that went.
+fn World.tidy(mut w: World) {
+    let to: Vec<u64> = []
+    let ps: Vec<Piece> = []
+    for p in w.ps {
+        to.push(if p.dead { NOBODY } else { ps.len() })
+        if !p.dead { ps.push(p) }
+    }
+    let links: Vec<Vec<Link>> = []
+    for i in 0..w.ps.len() {
+        if w.ps[i].dead { continue }
+        let ls: Vec<Link> = []
+        for l in w.links[i] { if to[l.other] != NOBODY { ls.push(Link { sock: l.sock, other: to[l.other], osock: l.osock }) } }
+        links.push(move ls)
+    }
+    let queue: Vec<u64> = []
+    for q in w.queue { if to[q] != NOBODY { queue.push(to[q]) } }
+    w.ps = ps
+    w.links = links
+    w.queue = queue
+}
+
 pub fn World.add(mut w: World, x: Piece, r: Rules) -> u64 {
     let i = w.ps.len()
-    w.ps.push(x)
+    w.ids += 1
+    let p = x
+    p.id = w.ids
+    p.waiting = false
+    if r.info[p.kind.to_u64()].stab == 0 { p.stab = 1.0 }
+    w.ps.push(p)
     w.links.push([])
+    w.houses.clear()
     w.join(i, r)
-    w.check(i)
+    if r.info[p.kind.to_u64()].stab > 0 { w.check(i) }
     i
 }
 
 pub fn World.remove(mut w: World, i: u64, r: Rules) {
-    w.unjoin(i, r)
-    let _ = try w.ps.remove(i)
-    let _ = try w.links.remove(i)
-    for ls in mut w.links { for l in mut ls { if l.other > i { l.other -= 1 } } }
-    w.queue.retain { q => q != i }
-    for q in mut w.queue { if q > i { q -= 1 } }
+    w.drop_piece(i, r, false)
+    w.tidy()
 }
 
 /// A whole base at once: nothing falls until every joint has had its say.
 pub fn World.load(mut w: World, ps: Vec<Piece>, r: Rules) {
     w.clear()
-    for p in ps { let _ = w.add(p, r) }
+    let base = w.ids
+    for p in ps {
+        let q = p
+        // Saved hosts are counted from 1 within the save.
+        if q.host > 0 { q.host += base }
+        let _ = w.add(q, r)
+    }
     for round in 0u32..400 {
         if w.queue.len() == 0 { break }
-        w.step(r, true)
+        w.step(r, 20000, true)
     }
-    for i in 0..w.ps.len() { w.check(i) }
+    for i in 0..w.ps.len() { if r.info[w.ps[i].kind.to_u64()].stab > 0 { w.check(i) } }
 }
 
-/// Turns or swaps a piece in place, if there is room.
-pub fn World.change(mut w: World, i: u64, kind: u32, yaw: f32, r: Rules) -> bool {
+/// Turns or swaps a piece in place, if there is room. `other` is what else may not be in the way.
+pub fn World.change(mut w: World, i: u64, kind: u32, q: Q4, r: Rules, look: bool) -> bool {
     let p = w.ps[i]
-    if p.kind != K_WALL && !(p.kind >= K_DOORWAY && p.kind <= K_LOW) {
-        if w.crowded(kind, p.p, yaw, i, r) != E_OK { return false }
-    }
+    let by = NOBODY
+    // Its own layer is left out, so only people and deployables can stop it.
+    if look && w.crowded(r, kind, kind.to_u64(), p.p, q, 0, i, L_BUILD, mut by) != E_OK { return false }
     w.unjoin(i, r)
     w.ps[i].kind = kind
-    w.ps[i].yaw = yaw
+    w.ps[i].q = q
+    w.houses.clear()
     w.join(i, r)
     w.check(i)
     true
 }
 
-// ── Looking ───────────────────────────────────────────────────────────────────────────────────
+/// Which building each block belongs to, numbered from 1.
+pub fn World.house(mut w: World, i: u64, r: Rules) -> u32 {
+    if w.houses.len() != w.ps.len() {
+        w.houses = Vec.filled<u32>(w.ps.len(), 0)
+        let n: u32 = 0
+        for s in 0..w.ps.len() {
+            if w.houses[s] != 0 || !w.ps[s].is_block() { continue }
+            n += 1
+            let todo: Vec<u64> = [s]
+            w.houses[s] = n
+            while todo.len() > 0 {
+                let batch = std.mem.take(mut todo)
+                for a in batch {
+                    for l in w.links[a] {
+                        if w.houses[l.other] != 0 || !w.ps[l.other].is_block() { continue }
+                        w.houses[l.other] = n
+                        todo.push(l.other)
+                    }
+                }
+            }
+        }
+        for s in 0..w.ps.len() {
+            if w.ps[s].is_block() { continue }
+            let h = w.find(w.ps[s].host)
+            if h != NOBODY && w.ps[h].is_block() { w.houses[s] = w.houses[h] }
+        }
+    }
+    w.houses[i]
+}
+
+// ── Looking ────────────────────────────────────────────────────────────
 
 @derive(Copy)
-pub struct Hit { pub ok: bool, pub t: f32, pub idx: u64 }
+pub struct Hit { pub ok: bool, pub t: f32, pub idx: u64, pub n: V3 }
 
-pub fn World.ray(w: World, r: Rules, o: V3, d: V3, far: f32) -> Hit {
-    let best = Hit { ok: false, t: far, idx: 0 }
+pub const NO_HIT: Hit = Hit { ok: false, t: 0.0, idx: 0, n: V3 { x: 0.0, y: 1.0, z: 0.0 } }
+
+/// The first solid part in the way, out of the layers in `mask`.
+pub fn World.ray(w: World, r: Rules, o: V3, d: V3, far: f32, mask: u32) -> Hit {
+    let best = Hit { ok: false, t: far, idx: 0, n: v3(0.0, 1.0, 0.0) }
     for i in 0..w.ps.len() {
         let p = w.ps[i]
+        let b = body_of(p)
         let gap = p.p.sub(o)
-        if gap.dot(gap) > (far + 4.5) * (far + 4.5) { continue }
-        let lo = o.sub(p.p).turn(-p.yaw)
-        let ld = d.turn(-p.yaw)
-        for h in r.solid[solid_at(p.form, p.grade)] {
-            let t = h.ray(lo, ld)
-            if t < best.t { best = Hit { ok: true, t: t, idx: i } }
+        let along = clampf(gap.dot(d), 0.0, best.t)
+        let off = gap.sub(d.mul(along))
+        if p.dead || off.dot(off) > r.size[b] * r.size[b] { continue }
+        let back = p.q.back()
+        let lo = o.sub(p.p).by(back)
+        let ld = d.by(back)
+        for c in r.cols[b] {
+            if c.layer & mask == 0 { continue }
+            let n = v3(0.0, 1.0, 0.0)
+            let t = c.hull.ray(lo, ld, mut n)
+            if t < best.t { best = Hit { ok: true, t: t, idx: i, n: n.by(p.q) } }
         }
     }
     best
 }
 
-fn land_ray(o: V3, d: V3, far: f32) -> f32 {
+pub fn land_ray(o: V3, d: V3, far: f32) -> f32 {
     let a: f32 = 0.0
     for i in 1u32..33 {
         let b = far * i.to_f32() / 32.0
         let q = o.add(d.mul(b))
         if q.y < land(q.x, q.z) {
-            for k in 0u32..10 {
+            for k in 0u32..12 {
                 let m = (a + b) * 0.5
                 let e = o.add(d.mul(m))
                 if e.y < land(e.x, e.z) { b = m } else { a = m }
@@ -320,225 +493,71 @@ fn land_ray(o: V3, d: V3, far: f32) -> f32 {
     MISS
 }
 
-// ── Placing ───────────────────────────────────────────────────────────────────────────────────
+pub fn land_up(x: f32, z: f32) -> V3 {
+    v3(land(x - 0.15, z) - land(x + 0.15, z), 0.3, land(x, z - 0.15) - land(x, z + 0.15)).norm()
+}
 
-/// The joint under the crosshair that this kind of piece could snap to.
-fn World.pick(w: World, r: Rules, b: Body, kind: u32, mut who: u64, mut sock: u64) -> bool {
-    let best: f32 = MISS
-    let found = false
-    let mine = r.socks[kind.to_u64()]
+/// Whether a solid cuts the surface of the ground.
+fn dips(h: Hull) -> bool {
+    let under = false
+    let over = false
+    for p in h.v { if land(p.x, p.z) > p.y - 0.001 { under = true } else { over = true } }
+    under && (over || h.mid.y > land(h.mid.x, h.mid.z) - 0.5)
+}
+
+/// The first piece with a part in `mask` that the solid overlaps, `NOBODY` if none. The ground counts as `EARTH`.
+pub const EARTH: u64 = 888888
+pub fn World.touching(w: World, r: Rules, h: Hull, mask: u32, skip: u64, blocks: bool) -> u64 {
+    if mask & L_EARTH != 0 && dips(h) { return EARTH }
+    let zero = v3(0.0, 0.0, 0.0)
     for i in 0..w.ps.len() {
         let p = w.ps[i]
-        let gap = p.p.sub(b.eye)
-        if gap.dot(gap) > 121.0 { continue }
-        let ks = r.socks[p.kind.to_u64()]
-        for n in 0..ks.len() {
-            let s = ks[n]
-            if s.ty != J_SNAP || !s.female || s.female_dummy { continue }
-            let fits = false
-            for m in mine { if m.male && !m.male_dummy && m.fits(s) { fits = true } }
-            if !fits { continue }
-            let f = s.f.turn(p.yaw)
-            let u = s.u.turn(p.yaw)
-            let x = u.cross(f)
-            let c = s.p.turn(p.yaw).add(p.p).add(x.mul(s.mid.x)).add(u.mul(s.mid.y)).add(f.mul(s.mid.z))
-            let t = box_ray(b.eye, b.dir, c, x, u, f, s.size)
-            // Joints closer than a metre, or that you are standing inside, are passed over.
-            if t < 1.0 || t >= best || w.busy(i, n.to_u32(), r) { continue }
-            best = t
-            who = i
-            sock = n
-            found = true
-        }
-    }
-    found
-}
-
-fn dirt_error(r: Rules, kind: u32, sock: u64, p: V3, yaw: f32) -> u32 {
-    for d in r.dirt[kind.to_u64()] {
-        if d.sock.to_u64() != sock { continue }
-        let q = d.p.turn(yaw).add(p)
-        if (land(q.x, q.z) > q.y) != d.under { return if d.under { E_ABOVE } else { E_BURIED } }
-    }
-    E_OK
-}
-
-/// Lines up joint `m` of a new piece with a joint already there.
-fn World.snap(w: World, r: Rules, b: Body, kind: u32, m: u64, who: u64, sock: u64, turned: f32) -> Aim {
-    let a = r.socks[kind.to_u64()][m]
-    let t = w.ps[who]
-    let s = r.socks[t.kind.to_u64()][sock]
-    let at = s.p.turn(t.yaw).add(t.p)
-    let f = s.f.turn(t.yaw)
-    if s.male && s.female { f = f.mul(-1.0) }
-    let u = s.u.turn(t.yaw)
-    let upright = std.f32.abs(a.f.y) < 0.5
-    let base = if upright { f.bearing() - a.f.bearing() } else { u.bearing() - a.u.bearing() }
-    if a.every > 0.0 && !s.fixed {
-        let n = (360.0 / a.every + 0.5).to_u32()
-        let best: f32 = -9.0
-        let lead: f32 = 0.0
-        for i in 0..n {
-            let deg = i.to_f32() * a.every
-            let k = b.dir.dot(u.turn(rad(a.from + deg)))
-            if k > best + 0.0001 {
-                best = k
-                lead = deg
+        if i == skip || p.dead || (blocks && !p.is_block()) { continue }
+        let b = body_of(p)
+        let gap = p.p.sub(h.mid)
+        let reach = r.size[b] + h.r
+        if gap.dot(gap) > reach * reach { continue }
+        let there = false
+        let local = h.moved(zero, STILL)
+        for c in r.cols[b] {
+            if c.layer & mask == 0 { continue }
+            if !there {
+                let back = p.q.back()
+                local = h.moved(zero.sub(p.p).by(back), back)
+                there = true
             }
+            if local.overlaps(c.hull) { return i }
         }
-        let last = Aim { show: true, err: E_NOTHING, p: at, yaw: base }
-        for j in 0..n {
-            let yaw = base + turned + rad(a.from + lead + j.to_f32() * a.every)
-            let p = at.sub(a.p.turn(yaw))
-            let e = dirt_error(r, kind, m, p, yaw)
-            if j == 0 || e == E_OK { last = Aim { show: true, err: e, p: p, yaw: yaw } }
-            if e == E_OK { break }
-        }
-        return last
     }
-    let p = at.sub(a.p.turn(base))
-    let e = dirt_error(r, kind, m, p, base)
-    if a.angle > 0.0 {
-        let look = v3(b.dir.x, 0.0, b.dir.z).norm()
-        if look.dot(f) < std.f32.cos(rad(a.angle * 0.5)) { e = E_ANGLE }
-    }
-    Aim { show: true, err: e, p: p, yaw: base }
+    NOBODY
 }
 
-/// Anything already standing in the way of a piece here. `skip` is a piece to ignore.
-fn World.crowded(w: World, kind: u32, p: V3, yaw: f32, skip: u64, r: Rules) -> u32 {
-    let mine: Vec<Hull> = []
-    for v in r.vols[kind.to_u64()] { mine.push(v.hull.moved(p, yaw)) }
-    let turned = (REVERSE_KINDS >> kind) & 1 == 1
-    let shell = r.outline[kind.to_u64()].moved(p, yaw)
-    for i in 0..w.ps.len() {
-        let o = w.ps[i]
-        let gap = o.p.sub(p)
-        if i == skip || gap.dot(gap) > 64.0 { continue }
-        let zero = v3(0.0, 0.0, 0.0)
-        for n in 0..mine.len() {
-            let v = r.vols[kind.to_u64()][n]
-            if !v.blocks { continue }
-            let listed = (v.kinds >> o.kind) & 1 == 1
-            if listed != v.only { continue }
-            let there = mine[n].moved(zero.sub(o.p).turn(-o.yaw), -o.yaw)
-            for h in r.solid[solid_at(o.form, o.grade)] { if there.overlaps(h) { return E_SPACE } }
+/// Whether a deployable still has what it was placed on.
+pub fn World.on_ground(w: World, i: u64, r: Rules) -> bool {
+    let p = w.ps[i]
+    let k = p.kind.to_u64()
+    if p.kin { return w.find(p.host) != NOBODY }
+    let asked = false
+    for m in 0..r.socks[k].len() {
+        if !r.socks[k][m].male { continue }
+        let good = true
+        let any = false
+        for a in r.mods[k] {
+            if a.sock.to_u64() != m || a.kind != 1 || a.a[7] < 0.5 { continue }
+            any = true
+            if w.touching(r, a.zone(p.p, p.q), a.a[6].to_u32(), i, false) == NOBODY { good = false }
         }
-        if turned {
-            let there = shell.moved(zero.sub(o.p).turn(-o.yaw), -o.yaw)
-            for v in r.vols[o.kind.to_u64()] {
-                if v.blocks && ((v.kinds >> kind) & 1 == 1) == v.only && v.hull.overlaps(there) { return E_SPACE }
-            }
-        }
+        if any && good { return true }
+        if any { asked = true }
     }
-    E_OK
+    if asked { return false }
+    let foot = box_hull(p.p, v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.1, 0.1, 0.1))
+    w.touching(r, foot, L_BUILD | L_EARTH | L_THING, i, false) != NOBODY
 }
 
-/// The new piece must not come within 1.5 m of a wall or foundation it is not joined to.
-fn World.too_close(w: World, kind: u32, p: V3, yaw: f32, r: Rules) -> bool {
-    let mine = r.near[kind.to_u64()]
-    if mine.len() == 0 { return false }
-    for o in w.ps {
-        let gap = o.p.sub(p)
-        let theirs = r.near[o.kind.to_u64()]
-        if theirs.len() == 0 || gap.dot(gap) > 49.0 { continue }
-        let joined = false
-        for a in r.socks[kind.to_u64()] {
-            for b in r.socks[o.kind.to_u64()] { if !joined && a.meets(p, yaw, b, o.p, o.yaw) { joined = true } }
-        }
-        if joined { continue }
-        let best: f32 = 9999.0
-        let line = gap
-        for a in mine {
-            for b in theirs {
-                let d = b.turn(o.yaw).add(o.p).sub(a.turn(yaw).add(p))
-                if d.dot(d) < best {
-                    best = d.dot(d)
-                    line = d
-                }
-            }
-        }
-        if std.f32.abs(line.y) <= 1.49 && std.f32.sqrt(line.x * line.x + line.z * line.z) <= 1.49 { return true }
-    }
-    false
-}
-
-fn World.blocked_view(w: World, r: Rules, b: Body, kind: u32, at: Aim, who: u64) -> bool {
-    let goals: Vec<V3> = [at.p]
-    for q in r.sight[kind.to_u64()] { goals.push(q.turn(at.yaw).add(at.p)) }
-    for g in goals {
-        let v = g.sub(b.eye)
-        let l = v.len()
-        let hit = w.ray(r, b.eye, v.norm(), l)
-        if !hit.ok || hit.idx == who || l - hit.t < 0.2 { return false }
-    }
-    true
-}
-
-/// How much the ghost would be held up if it were real.
-fn World.promise(w: World, r: Rules, kind: u32, at: Aim) -> f32 {
-    if is_found(kind) { return 1.0 }
-    let sum: f32 = 0.0
-    for a in r.socks[kind.to_u64()] {
-        if !a.male || a.support <= 0.0 || (a.ty != J_SNAP && a.ty != J_PROP) { continue }
-        let far: u32 = UNKNOWN + 1
-        let got: f32 = 0.0
-        for i in 0..w.ps.len() {
-            let o = w.ps[i]
-            let gap = o.p.sub(at.p)
-            if gap.dot(gap) > 64.0 || o.far >= far { continue }
-            let ks = r.socks[o.kind.to_u64()]
-            for n in 0..ks.len() {
-                if ks[n].no_stab || !a.meets(at.p, at.yaw, ks[n], o.p, o.yaw) || w.taken(i, n.to_u32(), r) { continue }
-                far = o.far
-                got = o.stab
-            }
-        }
-        sum += got * a.support
-    }
-    clampf(sum, 0.0, 1.0)
-}
-
-fn World.judge(w: World, r: Rules, b: Body, kind: u32, at: Aim, who: u64) -> u32 {
-    if w.blocked_view(r, b, kind, at, who) { return E_WALLS }
-    if at.p.sub(b.eye).len() > 5.0 { return E_FAR }
-    let e = w.crowded(kind, at.p, at.yaw, NOBODY, r)
-    if e != E_OK { return e }
-    let me = post_hull(b.feet.add(v3(0.0, b.tall * 0.5, 0.0)), 0.45, b.tall * 0.5)
-    for v in r.vols[kind.to_u64()] { if v.players && v.hull.moved(at.p, at.yaw).overlaps(me) { return E_PLAYER } }
-    if w.too_close(kind, at.p, at.yaw, r) { return E_CLOSE }
-    if w.promise(r, kind, at) < COLLAPSE { return E_WEAK }
-    E_OK
-}
-
-pub const NOBODY: u64 = 999999
-
-/// Finds a place for the piece in hand. `turned` is how far R has spun it.
-pub fn World.aim(w: World, r: Rules, b: Body, kind: u32, turned: f32) -> Aim {
-    let who: u64 = 0
-    let sock: u64 = 0
-    let last = Aim { show: false, err: E_NOTHING, p: v3(0.0, 0.0, 0.0), yaw: 0.0 }
-    let mine = r.socks[kind.to_u64()]
-    if w.pick(r, b, kind, mut who, mut sock) {
-        let s = r.socks[w.ps[who].kind.to_u64()][sock]
-        for m in 0..mine.len() {
-            if !mine[m].male || mine[m].male_dummy || !mine[m].fits(s) { continue }
-            let at = w.snap(r, b, kind, m, who, sock, turned)
-            if at.err == E_OK { at.err = w.judge(r, b, kind, at, who) }
-            if at.err == E_OK { return at }
-            last = at
-        }
-        return last
-    }
-    // No joint: whatever the eye meets within four metres, or empty air at four metres.
-    let t = fmin(4.0, fmin(land_ray(b.eye, b.dir, 4.0), w.ray(r, b.eye, b.dir, 4.0).t))
-    let p = b.eye.add(b.dir.mul(t))
-    let yaw = b.dir.bearing() + turned
-    last = Aim { show: true, err: E_NOTHING, p: p, yaw: yaw }
-    for m in 0..mine.len() {
-        if mine[m].ty != J_GROUND { continue }
-        last.err = dirt_error(r, kind, m, p, yaw)
-        if last.err == E_OK { last.err = w.judge(r, b, kind, last, NOBODY) }
-    }
-    last
+/// The box an area test looks in, for a piece at `p` turned by `q`.
+pub fn Mod.zone(m: Mod, p: V3, q: Q4) -> Hull {
+    let t = q.mul(m.q)
+    let c = v3(m.a[0], m.a[1], m.a[2]).by(t).add(m.p.by(q)).add(p)
+    box_hull(c, v3(1.0, 0.0, 0.0).by(t), v3(0.0, 1.0, 0.0).by(t), v3(m.a[3], m.a[4], m.a[5]))
 }

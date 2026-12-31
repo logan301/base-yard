@@ -59,6 +59,64 @@ pub fn V3.norm(a: V3) -> V3 {
     let l = a.len()
     if l < 0.000001 { a } else { a.mul(1.0 / l) }
 }
+/// A rotation. `a.mul(b)` turns by `b` first, then by `a`.
+@derive(Copy)
+pub struct Q4 { pub x: f32, pub y: f32, pub z: f32, pub w: f32 }
+
+pub const STILL: Q4 = Q4 { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+
+pub fn Q4.mul(a: Q4, b: Q4) -> Q4 {
+    Q4 {
+        x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y
+        y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x
+        z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w
+        w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z
+    }
+}
+pub fn Q4.back(a: Q4) -> Q4 { Q4 { x: -a.x, y: -a.y, z: -a.z, w: a.w } }
+pub fn Q4.norm(a: Q4) -> Q4 {
+    let k = 1.0 / fmax(0.000001, std.f32.sqrt(a.x * a.x + a.y * a.y + a.z * a.z + a.w * a.w))
+    Q4 { x: a.x * k, y: a.y * k, z: a.z * k, w: a.w * k }
+}
+/// Which way it leaves "forward" pointing, seen from above.
+pub fn Q4.yaw(a: Q4) -> f32 { v3(0.0, 0.0, 1.0).by(a).bearing() }
+pub fn yaw_q(yaw: f32) -> Q4 { Q4 { x: 0.0, y: std.f32.sin(yaw * 0.5), z: 0.0, w: std.f32.cos(yaw * 0.5) } }
+/// Pitch, yaw and roll in degrees, applied roll first and yaw last, as the game does.
+pub fn euler_q(d: V3) -> Q4 {
+    let x = Q4 { x: std.f32.sin(rad(d.x) * 0.5), y: 0.0, z: 0.0, w: std.f32.cos(rad(d.x) * 0.5) }
+    let z = Q4 { x: 0.0, y: 0.0, z: std.f32.sin(rad(d.z) * 0.5), w: std.f32.cos(rad(d.z) * 0.5) }
+    yaw_q(rad(d.y)).mul(x).mul(z)
+}
+/// The rotation that points "forward" along `f` with "up" as near `up` as it can be.
+pub fn look_q(f: V3, up: V3) -> Q4 {
+    let z = f.norm()
+    let x = up.cross(z)
+    if x.dot(x) < 0.0000001 { x = (if std.f32.abs(z.y) > 0.9 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0).cross(z) }) }
+    x = x.norm()
+    let y = z.cross(x)
+    let t = x.x + y.y + z.z
+    if t > 0.0 {
+        let s = std.f32.sqrt(t + 1.0) * 2.0
+        return Q4 { x: (y.z - z.y) / s, y: (z.x - x.z) / s, z: (x.y - y.x) / s, w: s * 0.25 }
+    }
+    if x.x > y.y && x.x > z.z {
+        let s = std.f32.sqrt(1.0 + x.x - y.y - z.z) * 2.0
+        return Q4 { x: s * 0.25, y: (y.x + x.y) / s, z: (z.x + x.z) / s, w: (y.z - z.y) / s }
+    }
+    if y.y > z.z {
+        let s = std.f32.sqrt(1.0 + y.y - x.x - z.z) * 2.0
+        return Q4 { x: (y.x + x.y) / s, y: s * 0.25, z: (z.y + y.z) / s, w: (z.x - x.z) / s }
+    }
+    let s = std.f32.sqrt(1.0 + z.z - x.x - y.y) * 2.0
+    Q4 { x: (z.x + x.z) / s, y: (z.y + y.z) / s, z: s * 0.25, w: (x.y - y.x) / s }
+}
+pub fn V3.by(a: V3, q: Q4) -> V3 {
+    let tx = 2.0 * (q.y * a.z - q.z * a.y)
+    let ty = 2.0 * (q.z * a.x - q.x * a.z)
+    let tz = 2.0 * (q.x * a.y - q.y * a.x)
+    v3(a.x + q.w * tx + q.y * tz - q.z * ty, a.y + q.w * ty + q.z * tx - q.x * tz, a.z + q.w * tz + q.x * ty - q.y * tx)
+}
+
 /// Turned by `yaw` about the vertical.
 pub fn V3.turn(a: V3, yaw: f32) -> V3 {
     let c = std.f32.cos(yaw)

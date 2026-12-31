@@ -109,15 +109,30 @@ pub fn ball_hull(c: V3, r: f32) -> Hull {
     post_hull(c, r * 0.93, r * 0.8)
 }
 
-pub fn Hull.moved(h: Hull, p: V3, yaw: f32) -> Hull {
-    let o = Hull { v: [], n: [], d: [], e: [], mid: h.mid.turn(yaw).add(p), r: h.r }
-    for q in h.v { o.v.push(q.turn(yaw).add(p)) }
+/// A rod of any direction: `a` is its axis, `half` half its length.
+pub fn rod_hull(c: V3, a: V3, r: f32, half: f32) -> Hull {
+    let s = (if std.f32.abs(a.y) > 0.9 { v3(1.0, 0.0, 0.0) } else { v3(0.0, 1.0, 0.0) }).cross(a).norm()
+    let t = a.cross(s)
+    let low: Vec<V3> = []
+    let high: Vec<V3> = []
+    for i in 0u32..8 {
+        let g = heading(i.to_f32() * PI / 4.0)
+        let q = c.add(s.mul(g.x * r)).add(t.mul(g.z * r))
+        low.push(q.sub(a.mul(half)))
+        high.push(q.add(a.mul(half)))
+    }
+    ring_hull(low, high)
+}
+
+pub fn Hull.moved(h: Hull, p: V3, turn: Q4) -> Hull {
+    let o = Hull { v: [], n: [], d: [], e: [], mid: h.mid.by(turn).add(p), r: h.r }
+    for q in h.v { o.v.push(q.by(turn).add(p)) }
     for i in 0..h.n.len() {
-        let n = h.n[i].turn(yaw)
+        let n = h.n[i].by(turn)
         o.n.push(n)
         o.d.push(h.d[i] + n.dot(p))
     }
-    for q in h.e { o.e.push(q.turn(yaw)) }
+    for q in h.e { o.e.push(q.by(turn)) }
     o
 }
 
@@ -156,8 +171,8 @@ pub fn Hull.overlaps(a: Hull, b: Hull) -> bool {
 
 pub const MISS: f32 = 100000.0
 
-/// How far along the ray the solid starts, 0 from inside it, or `MISS`.
-pub fn Hull.ray(h: Hull, o: V3, d: V3) -> f32 {
+/// How far along the ray the solid starts, 0 from inside it, or `MISS`. `face` is the side it enters by.
+pub fn Hull.ray(h: Hull, o: V3, d: V3, mut face: V3) -> f32 {
     let t0: f32 = 0.0
     let t1: f32 = MISS
     for i in 0..h.n.len() {
@@ -168,7 +183,10 @@ pub fn Hull.ray(h: Hull, o: V3, d: V3) -> f32 {
             continue
         }
         let t = gap / k
-        if k < 0.0 { t0 = fmax(t0, t) } else { t1 = fmin(t1, t) }
+        if k >= 0.0 { t1 = fmin(t1, t) } else if t > t0 {
+            t0 = t
+            face = h.n[i]
+        }
         if t0 > t1 { return MISS }
     }
     t0

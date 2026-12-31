@@ -17,6 +17,7 @@ pub fn by_boot() -> u64 {
 pub fn by_regpu(h: u64) {
     provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g =>
         boot_gpu()
+        g.meshes.clear()
         g.mow = true
     } }
 }
@@ -66,6 +67,12 @@ pub fn by_stick(h: u64, x: f32, z: f32) {
 @export("by_set")
 pub fn by_set(h: u64, name: [u8], v: f32) {
     provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => g.set(text(name), v) } }
+}
+
+/// Something typed into a text box.
+@export("by_text")
+pub fn by_text(h: u64, name: [u8], val: [u8]) {
+    std.hot.with_box_mut<Game, ()>(h) { mut g => g.type_in(text(name), text(val)) }
 }
 
 @export("by_load")

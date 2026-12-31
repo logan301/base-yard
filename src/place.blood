@@ -1,0 +1,679 @@
+/// Where a new piece may go. The order of the tests, the distances and the tolerances are the game's.
+namespace yard
+
+pub const E_OK: u32 = 0
+pub const E_NOTHING: u32 = 1
+pub const E_ABOVE: u32 = 2
+pub const E_BURIED: u32 = 3
+pub const E_WALLS: u32 = 4
+pub const E_FAR: u32 = 5
+pub const E_SPACE: u32 = 6
+pub const E_PLAYER: u32 = 7
+pub const E_CLOSE: u32 = 8
+pub const E_WEAK: u32 = 9
+pub const E_ANGLE: u32 = 10
+pub const E_ON_BUILD: u32 = 11
+pub const E_NOT_BUILD: u32 = 12
+pub const E_INSIDE: u32 = 13
+pub const E_AREA: u32 = 14
+pub const E_STACK: u32 = 15
+pub const E_LINK: u32 = 16
+pub const E_SIGHT: u32 = 17
+pub const E_PLANT: u32 = 18
+pub const E_DOOR: u32 = 19
+pub const E_WATER: u32 = 20
+pub const E_MOVED: u32 = 21
+
+pub fn why(e: u32) -> str {
+    match e {
+        1 => "Couldn't find socket", 2 => "Not in terrain", 3 => "Blocked by terrain", 4 => "Placing through walls", 5 => "Too far away"
+        6 => "Not enough space", 7 => "Blocked by player", 8 => "Too close to another building", 9 => "Not stable enough", 10 => "Invalid angle"
+        11 => "Must be placed on a construction", 12 => "Cannot be placed on constructions", 13 => "Can't deploy inside objects"
+        14 => "Not enough space", 15 => "Cannot stack building privileges", 16 => "Cannot connect two buildings with cupboards"
+        17 => "Line of sight blocked", 18 => "Must be placed in terrain or planter", 19 => "Can't deploy on door", 20 => "Must be placed in water"
+        21 => "You cannot move while building this", _ => ""
+    }
+}
+
+/// Where the piece in hand would go, and what is stopping it.
+@derive(Copy)
+pub struct Aim {
+    pub show: bool
+    pub err: u32
+    pub p: V3
+    pub q: Q4
+    /// Which of its joints it hangs by, the piece it hangs on, and the piece in its way.
+    pub m: u32
+    pub host: u64
+    pub kin: bool
+    pub by: u64
+}
+
+pub const NO_AIM: Aim = Aim { show: false, err: E_NOTHING, p: V3 { x: 0.0, y: 0.0, z: 0.0 }, q: STILL, m: 0, host: NOBODY, kin: false, by: NOBODY }
+
+/// Who is building: `feet` and `tall` keep pieces off them. `free` is noclip, which is not in anyone's way.
+@derive(Copy)
+pub struct Body { pub eye: V3, pub dir: V3, pub feet: V3, pub tall: f32, pub free: bool }
+
+/// What is in hand: its profile, item, how many times R was pressed, and the snapping key and mode (0 off, 1 walls, 2 everything).
+@derive(Copy)
+pub struct Hand { pub kind: u32, pub item: u32, pub turns: u32, pub shift: bool, pub mode: u32 }
+
+fn Hand.who(h: Hand) -> u64 { if h.item == BLOCK { h.kind.to_u64() } else { h.item.to_u64() + 22 } }
+
+fn Hand.spin(h: Hand, i: Info) -> V3 { i.start.add(i.step.mul(h.turns.to_f32())) }
+
+const LOOK_AT: u32 = 27
+
+/// The joint under the crosshair that this kind of piece could snap to.
+fn World.pick(w: World, r: Rules, b: Body, h: Hand, mut who: u64, mut sock: u64) -> bool {
+    let best: f32 = MISS
+    let found = false
+    let mine = r.socks[h.kind.to_u64()]
+    let any = false
+    for m in mine { if m.male && !m.male_dummy && (m.ty == J_SNAP || m.ty == J_PLUG) { any = true } }
+    if !any { return false }
+    for i in 0..w.ps.len() {
+        let p = w.ps[i]
+        let gap = p.p.sub(b.eye)
+        if gap.dot(gap) > 121.0 { continue }
+        let ks = r.socks[p.kind.to_u64()]
+        for n in 0..ks.len() {
+            let s = ks[n]
+            if (s.ty != J_SNAP && s.ty != J_HOLE) || !s.female || s.female_dummy { continue }
+            let fits = false
+            for m in mine { if m.male && !m.male_dummy && m.fits(s) { fits = true } }
+            if !fits { continue }
+            let f = s.f.by(p.q)
+            let u = s.u.by(p.q)
+            let x = u.cross(f)
+            let c = s.p.by(p.q).add(p.p).add(x.mul(s.mid.x)).add(u.mul(s.mid.y)).add(f.mul(s.mid.z))
+            let t = box_ray(b.eye, b.dir, c, x, u, f, s.size)
+            // Joints closer than a metre, or that you are standing inside, are passed over.
+            if t < 1.0 || t >= best || w.busy(i, n.to_u32(), r) { continue }
+            best = t
+            who = i
+            sock = n
+            found = true
+        }
+    }
+    found
+}
+
+/// Lines up joint `m` of the piece in hand with a joint already there.
+fn World.plug(w: World, r: Rules, b: Body, h: Hand, m: u64, who: u64, sock: u64) -> Aim {
+    let i = r.info[h.kind.to_u64()]
+    let a = r.socks[h.kind.to_u64()][m]
+    let t = w.ps[who]
+    let s = r.socks[t.kind.to_u64()][sock]
+    let at = s.p.by(t.q).add(t.p)
+    let there = t.q.mul(s.q)
+    if s.male && s.female { there = there.mul(euler_q(v3(180.0, 0.0, 180.0))) }
+    let spin = h.spin(i)
+    let o = Aim { show: true, err: E_OK, p: at, q: STILL, m: m.to_u32(), host: who, kin: a.ty == J_PLUG || i.parented, by: NOBODY }
+    if a.ty == J_SNAP && a.every > 0.0 && !s.fixed {
+        // Turns to whichever side is nearest the way you look, then tries the rest.
+        let n = (360.0 / a.every + 0.5).to_u32()
+        let best: f32 = -9.0
+        let lead: f32 = 0.0
+        let u = v3(0.0, 1.0, 0.0).by(there)
+        for k in 0..n {
+            let deg = k.to_f32() * a.every
+            let c = b.dir.dot(u.turn(rad(a.from + deg)))
+            if c > best + 0.0001 {
+                best = c
+                lead = deg
+            }
+        }
+        for j in 0..n {
+            o.q = yaw_q(rad(spin.y + a.from + lead + j.to_f32() * a.every)).mul(there).mul(a.q.back()).norm()
+            o.p = at.sub(a.p.by(o.q))
+            o.err = w.passes(r, h, mut o)
+            if o.err == E_OK { return o }
+        }
+    }
+    if a.angle > 0.0 {
+        let look = v3(b.dir.x, 0.0, b.dir.z).norm()
+        let to = v3(0.0, 0.0, 1.0).by(there).turn(rad(a.face))
+        if look.dot(to) < std.f32.cos(rad(a.angle * 0.5)) {
+            o.q = there.mul(a.q.back()).norm()
+            o.p = at.sub(a.p.by(o.q))
+            o.err = E_ANGLE
+            return o
+        }
+    }
+    o.q = there.mul(a.q.back()).norm()
+    // Doors, frames, hatches and shutters turn about themselves; everything else ignores R here.
+    if a.joint == 4 || a.joint == 10 || a.joint == 12 || a.joint == 13 || a.joint == 14 { o.q = o.q.mul(euler_q(spin)).norm() }
+    o.p = at.sub(a.p.by(o.q))
+    o.err = w.passes(r, h, mut o)
+    o
+}
+
+/// Stands a piece where the eye lands: on its feet, or flat against what was hit.
+fn stand(r: Rules, h: Hand, m: u64, eye: V3, dir: V3, at: V3, n: V3) -> Aim {
+    let i = r.info[h.kind.to_u64()]
+    let s = r.socks[h.kind.to_u64()][m]
+    let spin = euler_q(h.spin(i))
+    let q = STILL
+    if s.ty == J_GROUND {
+        q = look_q(v3(dir.x, 0.0, dir.z).norm(), if s.lean { n } else { v3(0.0, 1.0, 0.0) }).mul(yaw_q(s.q.yaw())).mul(spin)
+    } else if s.lean {
+        let up = s.ideal
+        if s.blend || std.f32.abs(n.y) > 0.98 {
+            let see = at.sub(eye).norm()
+            let t = std.f32.abs(see.dot(n))
+            up = see.mul(1.0 - t).add(s.ideal.mul(t))
+        }
+        q = look_q(n, up).mul(s.q.back()).mul(spin)
+    } else {
+        let see = at.sub(eye)
+        q = look_q(v3(see.x, 0.0, see.z).norm(), s.ideal).mul(spin)
+    }
+    q = q.norm()
+    Aim { show: true, err: E_OK, p: at.sub(s.p.by(q)), q: q, m: m.to_u32(), host: NOBODY, kin: false, by: NOBODY }
+}
+
+fn sway(a: Q4, b: Q4, t: f32) -> Q4 {
+    let k = if a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0.0 { -1.0 } else { 1.0 }
+    Q4 { x: a.x + (b.x * k - a.x) * t, y: a.y + (b.y * k - a.y) * t, z: a.z + (b.z * k - a.z) * t, w: a.w + (b.w * k - a.w) * t }.norm()
+}
+
+/// High walls, fences and dance floors pull towards their neighbours, unless the snapping key is held.
+fn World.tug(w: World, r: Rules, c: Mod, h: Hand, mut o: Aim) {
+    if h.shift { return }
+    let from = o.p.add(c.p.by(o.q))
+    let first = o.p
+    let outer = c.a[1]
+    let near: f32 = MISS
+    let beside = Swing { p: o.p, q: o.q }
+    for p in w.ps {
+        let ups = r.pulls[p.kind.to_u64()]
+        if ups.len() == 0 { continue }
+        let gap = p.p.sub(from)
+        let reach = r.size[body_of(p)] + outer * 2.0
+        if gap.dot(gap) > reach * reach { continue }
+        for u in ups {
+            if u.group != c.a[0].to_u32() { continue }
+            let to = u.p.by(p.q).add(p.p)
+            if c.a[4] > 0.5 {
+                let next = v3(u.p.x * 2.0, 0.0, u.p.z * 2.0).by(p.q).add(p.p)
+                let d = next.sub(first).len()
+                if d < near {
+                    near = d
+                    beside = Swing { p: next, q: p.q }
+                }
+            }
+            let d = to.sub(from).len()
+            if d > outer { continue }
+            let k = if c.a[3] > 0.5 { 1.0 } else { clampf((outer - d) / fmax(0.0001, outer - c.a[2]), 0.0, 1.0) }
+            if c.a[3] > 0.5 {
+                let deg = o.q.yaw() * 180.0 / PI + 360.0
+                o.q = yaw_q(rad(std.f32.floor(deg / 90.0) * 90.0) + p.q.yaw())
+            } else {
+                let up = v3(0.0, 1.0, 0.0)
+                o.q = sway(o.q, look_q(to.sub(o.p), up).mul(look_q(c.p, up).back()), k)
+            }
+            from = o.p.add(c.p.by(o.q))
+            o.p = o.p.add(to.sub(from).mul(k))
+        }
+    }
+    if near < MISS && c.a[4] > 0.5 {
+        o.p = beside.p
+        o.q = beside.q
+    }
+}
+
+/// The tests on one joint. The tugs come first and may move the piece.
+fn World.passes(w: World, r: Rules, h: Hand, mut o: Aim) -> u32 {
+    let ms = r.mods[h.kind.to_u64()]
+    for c in ms {
+        if c.sock != o.m { continue }
+        if c.kind == 5 { w.tug(r, c, h, mut o) }
+        if c.kind == 6 { o.p = o.p.add(c.p.by(o.q)) }
+    }
+    for c in ms {
+        if c.sock != o.m { continue }
+        let at = o.p.add(c.p.by(o.q))
+        match c.kind {
+            1 => {
+                let mask = c.a[6].to_u32()
+                let want = c.a[7] > 0.5
+                if (w.touching(r, c.zone(o.p, o.q), mask, NOBODY, false) != NOBODY) != want {
+                    return if !want { E_INSIDE } else if mask & L_EARTH == 0 { E_ON_BUILD } else { E_AREA }
+                }
+            }
+            2 => {
+                let k = clampf(v3(c.a[0], c.a[1], c.a[2]).dot(v3(0.0, 1.0, 0.0).by(o.q)), -1.0, 1.0)
+                if (std.f32.acos(k) * 180.0 / PI < c.a[3]) != (c.a[4] > 0.5) { return E_ANGLE }
+            }
+            3 => {
+                let want = c.a[0] > 0.5
+                if (land(at.x, at.z) > at.y) != want { return if want { E_ABOVE } else { E_BURIED } }
+            }
+            4 => {
+                let mask = c.a[1].to_u32()
+                let want = c.a[2] > 0.5
+                if (w.touching(r, ball_hull(at, c.a[0]), mask, NOBODY, false) != NOBODY) != want {
+                    return if want && mask == L_BUILD { E_ON_BUILD } else if want && mask == L_EARTH { E_PLANT } else if !want && mask & L_BUILD != 0 { E_NOT_BUILD } else { E_SPACE }
+                }
+            }
+            7 => return E_WATER,
+            8 => {
+                let any = false
+                for p in w.ps {
+                    let d = p.p.sub(at)
+                    if !p.is_block() && r.is_plant(p.item) && d.dot(d) < c.a[0] * c.a[0] { any = true }
+                }
+                if any != (c.a[1] > 0.5) { return E_SPACE }
+            }
+            9 => { if (w.touching(r, ball_hull(at, c.a[0]), L_BUILD, NOBODY, true) != NOBODY) != (c.a[1] > 0.5) { return if c.a[1] > 0.5 { E_ON_BUILD } else { E_NOT_BUILD } } }
+            _ => {}
+        }
+    }
+    E_OK
+}
+
+pub fn Rules.is_plant(r: Rules, item: u32) -> bool {
+    let c = r.items[item.to_u64()].code
+    c.starts_with("seed.") || c.starts_with("clone.")
+}
+
+/// Anything already standing in the way of a piece here. `skip` is a piece to ignore, `drop` layers to ignore,
+/// and `m` the joint it hangs by, which can switch some of its spaces off.
+pub fn World.crowded(w: World, r: Rules, kind: u32, who: u64, p: V3, q: Q4, m: u32, skip: u64, drop: u32, mut by: u64) -> u32 {
+    let k = kind.to_u64()
+    let zero = v3(0.0, 0.0, 0.0)
+    let block = who < 22
+    let reverse = false
+    for v in r.vols[k] {
+        if v.reverse {
+            reverse = v.layers & r.info[k].layer != 0 && drop == 0
+            continue
+        }
+        let layers = v.layers & ~drop
+        if (v.skip >> m) & 1 == 1 || layers & ~L_BODY == 0 { continue }
+        let mine = v.hull.moved(p, q)
+        if layers & L_EARTH != 0 && dips(mine) {
+            by = EARTH
+            return E_SPACE
+        }
+        for i in 0..w.ps.len() {
+            let o = w.ps[i]
+            if i == skip || o.dead || r.lists[v.list][o.who()] != v.only { continue }
+            let b = body_of(o)
+            let gap = o.p.sub(mine.mid)
+            let reach = r.size[b] + mine.r
+            if gap.dot(gap) > reach * reach { continue }
+            let back = o.q.back()
+            let there = mine.moved(zero.sub(o.p).by(back), back)
+            for c in r.cols[b] {
+                if c.layer & layers == 0 || (v.ignore != 0 && c.flags & v.ignore == v.ignore) || (c.flags & 32 != 0 && !block) { continue }
+                if there.overlaps(c.hull) {
+                    by = i
+                    return E_SPACE
+                }
+            }
+        }
+    }
+    if !reverse { return E_OK }
+    // The other way round: is its outline inside a space that something already there needs?
+    let i = r.info[k]
+    let shell = box_hull(i.mid, v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), i.half).moved(p, q)
+    for n in 0..w.ps.len() {
+        let o = w.ps[n]
+        let vs = r.vols[o.kind.to_u64()]
+        let gap = o.p.sub(p)
+        if n == skip || o.dead || vs.len() == 0 || gap.dot(gap) > 100.0 { continue }
+        let back = o.q.back()
+        let there = shell.moved(zero.sub(o.p).by(back), back)
+        for v in vs {
+            if v.reverse || v.layers & i.layer == 0 || r.lists[v.list][who] != v.only { continue }
+            if v.hull.overlaps(there) {
+                by = n
+                return E_SPACE
+            }
+        }
+    }
+    E_OK
+}
+
+/// Walls must keep 1.5 m clear of the walls and foundations of anything they are not joined to.
+fn World.too_close(w: World, r: Rules, kind: u32, p: V3, q: Q4) -> bool {
+    let k = kind.to_u64()
+    if k >= KINDS.to_u64() { return false }
+    for o in w.ps {
+        let gap = o.p.sub(p)
+        if !o.is_block() || gap.dot(gap) > 49.0 { continue }
+        let ok = o.kind.to_u64()
+        let best: f32 = 9999.0
+        let line = gap
+        for a in r.socks[k] {
+            if a.ty != J_SNAP || a.joint != 5 { continue }
+            let at = a.p.by(q).add(p)
+            for e in r.near[ok] {
+                let d = e.by(o.q).add(o.p).sub(at)
+                if d.dot(d) < best {
+                    best = d.dot(d)
+                    line = d
+                }
+            }
+        }
+        for a in r.socks[ok] {
+            if a.ty != J_SNAP || a.joint != 5 { continue }
+            let at = a.p.by(o.q).add(o.p)
+            for e in r.near[k] {
+                let d = e.by(q).add(p).sub(at)
+                if d.dot(d) < best {
+                    best = d.dot(d)
+                    line = d
+                }
+            }
+        }
+        if std.f32.abs(line.y) > 1.49 || std.f32.sqrt(line.x * line.x + line.z * line.z) > 1.49 { continue }
+        let joined = false
+        for a in r.socks[k] {
+            for e in r.socks[ok] { if !joined && a.ty < J_GROUND && a.meets(p, q, e, o.p, o.q) { joined = true } }
+        }
+        if !joined { return true }
+    }
+    false
+}
+
+fn World.blocked_view(w: World, r: Rules, b: Body, kind: u32, at: Aim) -> bool {
+    let i = r.info[kind.to_u64()]
+    let goals: Vec<V3> = [at.p.add(i.sight.by(at.q))]
+    for q in r.sight[kind.to_u64()] { goals.push(q.by(at.q).add(at.p)) }
+    for g in goals {
+        let v = g.sub(b.eye)
+        let l = v.len()
+        let hit = w.ray(r, b.eye, v.norm(), l, L_BUILD)
+        if !hit.ok || (hit.idx == at.host && !i.strict) || l - hit.t < 0.2 { return false }
+    }
+    true
+}
+
+/// The server looks again once you click, straight at the joint or just off the surface.
+pub fn World.sees(w: World, r: Rules, b: Body, h: Hand, at: Aim) -> bool {
+    let s = r.socks[h.kind.to_u64()]
+    let goals: Vec<V3> = [at.p.add(v3(0.0, 0.1, 0.0))]
+    if at.m.to_u64() < s.len() { goals.push(s[at.m.to_u64()].p.by(at.q).add(at.p)) }
+    for q in r.sight[h.kind.to_u64()] { goals.push(q.by(at.q).add(at.p)) }
+    for g in goals {
+        let v = g.sub(b.eye)
+        let l = v.len()
+        let hit = w.ray(r, b.eye, v.norm(), l, L_BUILD)
+        if !hit.ok || hit.idx == at.host || l - hit.t < 0.5 { return true }
+    }
+    false
+}
+
+/// How much the ghost would be held up if it were real.
+fn World.promise(w: World, r: Rules, kind: u32, at: Aim) -> f32 {
+    if r.info[kind.to_u64()].stab != 1 { return 1.0 }
+    let sum: f32 = 0.0
+    for a in r.socks[kind.to_u64()] {
+        if !a.holds() || a.support <= 0.0 { continue }
+        let far: u32 = 200000
+        let got: f32 = 0.0
+        for i in 0..w.ps.len() {
+            let o = w.ps[i]
+            let gap = o.p.sub(at.p)
+            if gap.dot(gap) > 64.0 || o.far >= far { continue }
+            let ks = r.socks[o.kind.to_u64()]
+            for n in 0..ks.len() {
+                if ks[n].no_stab || !a.meets(at.p, at.q, ks[n], o.p, o.q) || w.taken(i, n.to_u32(), r) { continue }
+                far = o.far
+                let f: u32 = 0
+                got = w.leans(i, r, NOBODY, mut f)
+            }
+        }
+        sum += got * a.support
+    }
+    clampf(sum, 0.0, 1.0)
+}
+
+/// Two buildings that each have a cupboard cannot be joined up.
+fn World.joins_two(mut w: World, r: Rules, kind: u32, at: Aim) -> bool {
+    let owned: Vec<u32> = []
+    for i in 0..w.ps.len() { if !w.ps[i].is_block() && r.info[w.ps[i].kind.to_u64()].cupboard { owned.push(w.house(i, r)) } }
+    if owned.len() < 2 || kind >= KINDS { return false }
+    let mine: u32 = 0
+    for i in 0..w.ps.len() {
+        let o = w.ps[i]
+        let gap = o.p.sub(at.p)
+        if !o.is_block() || gap.dot(gap) > 64.0 { continue }
+        let n = w.house(i, r)
+        if n == mine { continue }
+        let has = false
+        for c in owned { if c == n { has = true } }
+        if !has { continue }
+        let meets = false
+        for a in r.socks[kind.to_u64()] { for e in r.socks[o.kind.to_u64()] { if !meets && a.ty < J_GROUND && a.meets(at.p, at.q, e, o.p, o.q) { meets = true } } }
+        if !meets { continue }
+        if mine != 0 { return true }
+        mine = n
+    }
+    false
+}
+
+/// A second cupboard within 16 m of a building that already has one.
+fn World.stacks(mut w: World, r: Rules, kind: u32, at: Aim) -> bool {
+    let i = r.info[kind.to_u64()]
+    if !i.cupboard { return false }
+    let owned: Vec<u32> = []
+    for n in 0..w.ps.len() { if !w.ps[n].is_block() && r.info[w.ps[n].kind.to_u64()].cupboard { owned.push(w.house(n, r)) } }
+    if owned.len() == 0 { return false }
+    let here = i.mid.by(at.q).add(at.p)
+    for n in 0..w.ps.len() {
+        let o = w.ps[n]
+        if !o.is_block() { continue }
+        let k = r.info[o.kind.to_u64()]
+        // Nearest point of the block's bounds.
+        let l = here.sub(o.p).by(o.q.back()).sub(k.mid)
+        let c = v3(clampf(l.x, -k.half.x, k.half.x), clampf(l.y, -k.half.y, k.half.y), clampf(l.z, -k.half.z, k.half.z))
+        if l.sub(c).len() - i.half.len() * 0.6 > 16.0 { continue }
+        let house = w.house(n, r)
+        for t in owned { if t == house { return true } }
+    }
+    false
+}
+
+/// Everything after the joint's own tests.
+fn World.judge(mut w: World, r: Rules, b: Body, h: Hand, mut at: Aim) -> u32 {
+    let i = r.info[h.kind.to_u64()]
+    if w.blocked_view(r, b, h.kind, at) { return E_WALLS }
+    if at.p.sub(b.eye).len() > i.reach + 1.0 { return E_FAR }
+    let by = NOBODY
+    let e = w.crowded(r, h.kind, h.who(), at.p, at.q, at.m, NOBODY, 0, mut by)
+    at.by = by
+    if e != E_OK { return e }
+    if !b.free {
+        let me = post_hull(b.feet.add(v3(0.0, b.tall * 0.5, 0.0)), 0.45, b.tall * 0.5)
+        for v in r.vols[h.kind.to_u64()] {
+            if v.layers & L_BODY != 0 && (v.skip >> at.m) & 1 == 0 && !v.only && v.hull.moved(at.p, at.q).overlaps(me) { return E_PLAYER }
+        }
+    }
+    if w.too_close(r, h.kind, at.p, at.q) { return E_CLOSE }
+    if w.joins_two(r, h.kind, at) { return E_LINK }
+    if w.stacks(r, h.kind, at) { return E_STACK }
+    if w.promise(r, h.kind, at) < COLLAPSE { return E_WEAK }
+    E_OK
+}
+
+/// Whether a spot found earlier would still do, for a guide that has only just slipped off it.
+pub fn World.still_good(mut w: World, r: Rules, b: Body, h: Hand, at: Aim) -> bool {
+    let o = at
+    if r.info[h.kind.to_u64()].slot > 0 || o.host != NOBODY && o.host >= w.ps.len() { return false }
+    w.passes(r, h, mut o) == E_OK && o.p.sub(at.p).len() < 0.01 && w.judge(r, b, h, mut o) == E_OK
+}
+
+/// Locks, closers, knockers and storage monitors go in a slot on something else.
+fn World.slot_aim(w: World, r: Rules, b: Body, h: Hand) -> Aim {
+    let slot = r.info[h.kind.to_u64()].slot - 1
+    let hit = w.ray(r, b.eye, b.dir, 3.0, L_BUILD | L_THING | 1)
+    if !hit.ok { return NO_AIM }
+    let o = w.ps[hit.idx]
+    if o.is_block() || (r.info[o.kind.to_u64()].accepts >> slot) & 1 == 0 { return NO_AIM }
+    for p in w.ps { if p.kin && p.host == o.id && !p.is_block() && r.info[p.kind.to_u64()].slot == slot + 1 { return NO_AIM } }
+    for s in r.spots[o.kind.to_u64()] {
+        if s.slot == slot { return Aim { show: true, err: E_OK, p: s.p.by(o.q).add(o.p), q: o.q.mul(s.q).norm(), m: 0, host: hit.idx, kin: true, by: NOBODY } }
+    }
+    NO_AIM
+}
+
+/// Finds a place for the piece in hand.
+pub fn World.aim(mut w: World, r: Rules, b: Body, h: Hand) -> Aim {
+    let i = r.info[h.kind.to_u64()]
+    if i.slot > 0 && r.socks[h.kind.to_u64()].len() == 0 { return w.slot_aim(r, b, h) }
+    let who: u64 = 0
+    let sock: u64 = 0
+    let mine = r.socks[h.kind.to_u64()]
+    if w.pick(r, b, h, mut who, mut sock) {
+        let last = NO_AIM
+        let s = r.socks[w.ps[who].kind.to_u64()][sock]
+        for m in 0..mine.len() {
+            if !mine[m].male || mine[m].male_dummy || !mine[m].fits(s) { continue }
+            let at = w.plug(r, b, h, m, who, sock)
+            if at.err == E_OK { at.err = w.judge(r, b, h, mut at) }
+            if at.err == E_OK { return at }
+            last = at
+        }
+        return last
+    }
+    // No joint: whatever the eye meets within reach, or empty air there for pieces that may float.
+    let mask = if i.over != 0 { i.over } else { LOOK_AT }
+    let hit = w.ray(r, b.eye, b.dir, i.reach, mask)
+    let t = hit.t
+    let n = hit.n
+    let host = if hit.ok { hit.idx } else { NOBODY }
+    let ground = land_ray(b.eye, b.dir, i.reach)
+    if ground < t {
+        t = ground
+        let g = b.eye.add(b.dir.mul(t))
+        n = land_up(g.x, g.z)
+        host = NOBODY
+    } else if !hit.ok {
+        if !i.far_ok { return NO_AIM }
+    }
+    let p = b.eye.add(b.dir.mul(t))
+    let dir = b.dir
+    if i.handle.dot(i.handle) > 0.0 { dir = b.dir.mul(i.reach).sub(i.handle).norm() }
+    let last = Aim { show: true, err: E_NOTHING, p: p, q: yaw_q(b.dir.bearing()).mul(euler_q(h.spin(i))), m: 0, host: host, kin: false, by: NOBODY }
+    if h.item != BLOCK && host != NOBODY && !w.ps[host].is_block() && r.items[w.ps[host].item.to_u64()].moves > 0 {
+        last.err = E_DOOR
+        return last
+    }
+    for m in 0..mine.len() {
+        if !mine[m].male || (mine[m].ty != J_GROUND && mine[m].ty != J_FREE) { continue }
+        let at = stand(r, h, m, b.eye, dir, p, n)
+        at.host = host
+        at.kin = i.parented && host != NOBODY
+        if h.shift && h.mode > 0 { w.line_up(r, h, mut at, n) }
+        at.err = w.passes(r, h, mut at)
+        if at.err == E_OK { at.err = w.judge(r, b, h, mut at) }
+        if at.err == E_OK { return at }
+        last = at
+    }
+    last
+}
+
+// ── The snapping key ───────────────────────────────────────────────────
+
+/// How deep a box is along a flat direction.
+fn deep(i: Info, q: Q4, d: V3) -> f32 {
+    let a = v3(1.0, 0.0, 0.0).by(q)
+    let b = v3(0.0, 1.0, 0.0).by(q)
+    let c = v3(0.0, 0.0, 1.0).by(q)
+    std.f32.abs(a.dot(d)) * i.half.x + std.f32.abs(b.dot(d)) * i.half.y + std.f32.abs(c.dot(d)) * i.half.z
+}
+
+const WALL_REACH: f32 = 0.75
+
+/// Holding the snapping key backs a deployable up to the nearest wall. In advanced mode it also finds
+/// corners and lines up with its own kind. The gaps are the game's; how far it looks is my measure.
+fn World.line_up(w: World, r: Rules, h: Hand, mut at: Aim, n: V3) {
+    let k = h.kind.to_u64()
+    let i = r.info[k]
+    if i.line_up && std.f32.abs(n.y) < 0.5 {
+        // Switches, lights and the like share a height or a column with their neighbours on the wall.
+        let side = v3(n.z, 0.0, -n.x).norm()
+        let dy: f32 = 0.2
+        let dx: f32 = 0.2
+        let my: f32 = 0.0
+        let mx: f32 = 0.0
+        for p in w.ps {
+            let d = p.p.sub(at.p)
+            if p.is_block() || !r.info[p.kind.to_u64()].line_up || std.f32.abs(d.dot(n)) > 0.1 || d.len() > 1.5 { continue }
+            if std.f32.abs(d.y) < std.f32.abs(dy) {
+                dy = d.y
+                my = d.y
+            }
+            let x = d.dot(side)
+            if std.f32.abs(x) < std.f32.abs(dx) {
+                dx = x
+                mx = x
+            }
+        }
+        if my != 0.0 || mx == 0.0 { at.p.y += my } else { at.p = at.p.add(side.mul(mx)) }
+        return
+    }
+    let pads = r.pads[k]
+    let g = Pads { sock: 0, every: 0.0, wall: 0.0, corner: 0.0, same: 0.0, corners: false, sames: false }
+    let any = false
+    for p in pads { if p.sock == at.m { 
+        g = p
+        any = true
+    } }
+    if !any || std.f32.abs(n.y) < 0.7 { return }
+    let feet = at.p.add(v3(0.0, 0.12, 0.0))
+    let far = fmax(i.half.x, i.half.z) + WALL_REACH
+    let wall = NO_HIT
+    wall.t = far
+    for a in 0u32..24 {
+        let hit = w.ray(r, feet, heading(a.to_f32() * PI / 12.0), wall.t, L_BUILD)
+        if hit.ok && std.f32.abs(hit.n.y) < 0.2 && hit.t > 0.0 { wall = hit }
+    }
+    let up = v3(0.0, 1.0, 0.0)
+    if wall.ok {
+        // The direction found is only roughly square on; ask again straight at the wall.
+        let out = v3(wall.n.x, 0.0, wall.n.z).norm()
+        let hit = w.ray(r, feet, out.mul(-1.0), far, L_BUILD)
+        if hit.ok {
+            at.q = look_q(out, up).mul(euler_q(h.spin(i).sub(i.start))).norm()
+            let mid = i.mid.by(at.q)
+            let gap = deep(i, at.q, out) - mid.dot(out) + g.every + g.wall
+            at.p = at.p.add(out.mul(gap - hit.t))
+        }
+    }
+    if h.mode < 2 { return }
+    let side = v3(1.0, 0.0, 0.0).by(at.q)
+    let mid = i.mid.by(at.q)
+    if g.sames {
+        // Shoulder to shoulder with one just like it.
+        for p in w.ps {
+            if p.is_block() || p.item != h.item { continue }
+            let d = p.p.sub(at.p)
+            if std.f32.abs(d.y) > 0.3 || v3(0.0, 0.0, 1.0).by(p.q).dot(v3(0.0, 0.0, 1.0).by(at.q)) < 0.95 && wall.ok { continue }
+            let q = if wall.ok { at.q } else { p.q }
+            let s = v3(1.0, 0.0, 0.0).by(q)
+            let f = v3(0.0, 0.0, 1.0).by(q)
+            let x = d.dot(s)
+            let wide = i.half.x * 2.0 + g.same
+            if std.f32.abs(d.dot(f)) > i.half.z + 0.4 || std.f32.abs(std.f32.abs(x) - wide) > 0.6 { continue }
+            at.q = q
+            at.p = v3(p.p.x, at.p.y, p.p.z).add(s.mul(if x > 0.0 { -wide } else { wide }))
+            return
+        }
+    }
+    if !g.corners || !wall.ok { return }
+    let from = at.p.add(v3(0.0, 0.12, 0.0))
+    for e in [1.0f32, -1.0] {
+        let d = side.mul(e)
+        let hit = w.ray(r, from, d, i.half.x + WALL_REACH, L_BUILD)
+        if !hit.ok || std.f32.abs(hit.n.dot(d)) < 0.9 { continue }
+        let gap = deep(i, at.q, d) + mid.dot(d) + fmax(g.corner, 0.0) + g.every
+        at.p = at.p.add(d.mul(hit.t - gap))
+        return
+    }
+}
