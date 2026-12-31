@@ -100,6 +100,13 @@
     if (touch) return;
     try { view.requestPointerLock()?.catch?.(() => {}); } catch {}
   };
+  // Stays in the page: a loose file input can be thrown away before its file arrives.
+  const picker = $('picker');
+  picker.addEventListener('change', async () => {
+    const f = picker.files[0];
+    // Far bigger than any base: don't bother reading it, just let it be turned down.
+    if (f) call('by_load', game, 'file', f.size > 2e5 ? '?' : await f.text().catch(() => '?'));
+  });
   const pics = document.head.appendChild(document.createElement('style'));
   const big = document.createElement('canvas'); big.width = big.height = PIC;
   const env = {
@@ -153,6 +160,14 @@
     h_sky: () => { gl.bindVertexArray(blank); gl.drawArrays(gl.TRIANGLES, 0, 3); },
     h_html: (ip, inn, p, n) => { $(text(ip, inn)).innerHTML = text(p, n); },
     h_class: (ip, inn, p, n, on) => $(text(ip, inn)).classList.toggle(text(p, n), !!on),
+    h_give: (p, n) => {
+      const a = document.createElement('a'), d = new Date(), two = (x) => String(x).padStart(2, '0');
+      a.href = URL.createObjectURL(new Blob([text(p, n)], { type: 'text/plain' }));
+      a.download = `base-yard-${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}.txt`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    },
+    h_ask: () => { picker.value = ''; picker.click(); },
     h_save: (kp, kn, p, n) => put(text(kp, kn), text(p, n)),
     h_lock: (on) => { wantLock = !!on; if (on) grab(); else if (locked) document.exitPointerLock(); },
     h_sound: (id, p, n) => { const b = audio.createBuffer(1, n >>> 0, 22050); b.copyToChannel(nums(p, n).slice(), 0); clips[id] = b; },

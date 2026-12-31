@@ -87,8 +87,12 @@ kbd{display:inline-block;min-width:22px;padding:0 5px;margin-right:3px;border-ra
 .menu .note{color:#ff9d8b}
 .menu .tip{color:var(--soft);font-size:14px;line-height:1.3}
 .menu input{width:100%;accent-color:var(--red)}
-.menu .wipe{padding:9px;background:rgba(205,65,43,.28)}
-.menu .wipe:hover{background:var(--red)}
+.menu .files{display:flex;flex-wrap:wrap;gap:6px}
+.files button{flex:1 1 180px;padding:9px;background:rgba(247,235,225,.1)}
+.files button:hover{background:rgba(247,235,225,.2)}
+.files .on,.files .on:hover{background:var(--blue)}
+.files .wipe{background:rgba(205,65,43,.28)}
+.files .wipe:hover{background:var(--red)}
 .menu small{color:var(--soft)}
 #toast{position:fixed;left:50%;top:74%;transform:translateX(-50%);padding:6px 16px;background:rgba(205,65,43,.9);font-weight:700;pointer-events:none}
 #toast:empty{display:none}

@@ -50,6 +50,23 @@ pub fn encode_base(w: World, r: Rules) -> str {
     std.enc.base64_str(o, .UrlNoPad)
 }
 
+/// A base as a text file to keep: a line for people, then the code.
+pub fn base_file(w: World, r: Rules) -> str {
+    "Base Yard save. To keep building, open the menu at https://logan301.github.io/base-yard/ and choose Upload base.\n${encode_base(w, r)}\n"
+}
+
+/// The base in such a file: its last line that isn't blank. `.None` if there isn't one.
+pub fn read_base_file(text: str, r: Rules) -> Option<Vec<Piece>> {
+    let code = ""
+    for line in text.split("\n") {
+        let l = line.trim()
+        if l.len() > 0 { code = l.clone() }
+    }
+    let .Some(ps) = decode_base(code, r) else { return .None }
+    if ps.len() == 0 { return .None }
+    .Some(ps)
+}
+
 /// Reads a code back. Anything that is not a sane base gives `.None`; items it does not know are left out.
 pub fn decode_base(code: str, r: Rules) -> Option<Vec<Piece>> {
     if code.len() > MAX_PIECES * 28 { return .None }

@@ -20,6 +20,10 @@ pub extern service Host {
     fn play(id: u32, vol: f32, rate: f32) = "h_play"
     /// Keeps what pass 2 drew as the picture of an item.
     fn icon(id: u32) = "h_icon"
+    /// Hands the player a text file to download.
+    fn give_file(s: [u8]) = "h_give"
+    /// Asks the player for a file. What is in it comes back through `by_load` as "file".
+    fn ask_file() = "h_ask"
 }
 
 pub const GL_BLEND: u32 = 1

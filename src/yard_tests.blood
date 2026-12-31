@@ -525,3 +525,23 @@ fn host_on(p: Piece, id: u32) -> Piece {
     o.host = id
     o
 }
+
+test "a downloaded base can be uploaded again" {
+    let r = blocks()
+    let w = room(r)
+    let file = base_file(w, r)
+    // Some editors change the line ends or add blank lines.
+    for text in [file.clone(), file.replace("\n", "\r\n"), "$file\n  \n"] {
+        let .Some(ps) = read_base_file(text, r) else {
+            assert false
+            return
+        }
+        assert ps.len() == 5
+        assert ps[1].p.sub(w.ps[1].p).len() < 0.01
+    }
+    assert read_base_file("", r) is .None
+    assert read_base_file("a shopping list", r) is .None
+    assert read_base_file(base_file(World.new(), r), r) is .None
+    // Cut off halfway through.
+    assert read_base_file(file[0..file.len() - 9].clone(), r) is .None
+}

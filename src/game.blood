@@ -55,7 +55,10 @@ pub struct Game {
     pub me: Player
     pub open: bool
     pub begun: bool
-    pub sure: bool
+    /// Clicked once already: 1 removing the base, 2 uploading over it.
+    pub sure: u32
+    /// How the last download or upload went.
+    pub news: str
     /// The belt: the plan, the hammer, then four deployables.
     pub slot: u32
     pub belt: Vec<u32>
@@ -120,7 +123,7 @@ pub fn Game.new() -> Game {
     Game {
         rules: move r, world: World.new()
         me: Player { p: v3(0.0, land(0.0, -6.0), -6.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: -0.12, ground: true, tall: 1.8, free: false, rest: 0.0, ladder: false }
-        open: true, begun: false, sure: false, slot: 0, belt: Vec.filled<u32>(BELT, BLOCK), plan_kind: 0, flipped: false, turns: 0
+        open: true, begun: false, sure: 0, news: "", slot: 0, belt: Vec.filled<u32>(BELT, BLOCK), plan_kind: 0, flipped: false, turns: 0
         aim: NO_AIM, good: NO_AIM, hover: NO_HIT
         ring: false, ring_x: 0.0, ring_y: 0.0, ring_sel: 0, acts: [], on: 0
         keys: [], stick_x: 0.0, stick_z: 0.0, falling: [], swing: 0.0, hit_due: false, bob: 0.0, walked: 0.0
@@ -164,7 +167,8 @@ fn Game.let_go(mut g: Game) {
 
 fn Game.menu(mut g: Game, open: bool) needs { Host } {
     g.open = open
-    g.sure = false
+    g.sure = 0
+    g.news = ""
     g.asking = 0
     g.note = ""
     g.let_go()
@@ -560,11 +564,28 @@ pub fn Game.action(mut g: Game, a: str) needs { Host } {
         "play" => g.menu(false),
         "pause" => g.menu(true),
         "wipe" => {
-            if g.sure {
+            if g.sure == 1 {
                 g.world.clear()
                 g.changed()
                 g.menu(false)
-            } else { g.sure = true }
+            } else {
+                g.sure = 1
+                g.news = ""
+            }
+        }
+        "download" => {
+            g.sure = 0
+            if g.world.ps.len() == 0 { return }
+            Host.give_file(bytes(base_file(g.world, g.rules)))
+            g.news = "Base downloaded: ${count_text(g.world.ps.len())}"
+        }
+        "upload" => {
+            // An upload takes the place of whatever is in the yard, so ask first.
+            if g.sure == 2 || g.world.ps.len() == 0 {
+                g.sure = 0
+                Host.ask_file()
+            } else { g.sure = 2 }
+            g.news = ""
         }
         "slot" => {
             if g.bag && n < BELT && n > 1 && g.belt[n] != BLOCK && g.slot.to_u64() == n { g.give(BLOCK, n) } else { g.hold(n.to_u32()) }
@@ -735,6 +756,8 @@ fn Game.keep_set(g: Game) needs { Host } {
     Host.save(bytes("set3"), bytes(s))
 }
 
+fn count_text(n: u64) -> str { if n == 1 { "1 piece" } else { "$n pieces" } }
+
 fn num_in(s: str, or: f32, lo: f32, hi: f32) -> f32 { clampf((std.num.parse_f64(s) ?? or.to_f64()).to_f32(), lo, hi) }
 
 /// Something saved on an earlier visit.
@@ -743,6 +766,18 @@ pub fn Game.load(mut g: Game, key: str, val: str) needs { Host } {
         g.world.load(ps, g.rules)
         g.mow = true
     } }
+    if key == "file" {
+        g.sure = 0
+        let .Some(ps) = read_base_file(val, g.rules) else {
+            g.news = "That file isn't a Base Yard save. Your base hasn't changed."
+            return
+        }
+        g.world.load(ps, g.rules)
+        g.falling.clear()
+        g.changed()
+        g.news = "Base loaded: ${count_text(ps.len())}"
+        return
+    }
     let v = val.split(",")
     if key == "set2" && v.len() == 3 || key == "set3" && v.len() == 11 {
         g.sens = num_in(v[0], 100.0, 10.0, 300.0)
