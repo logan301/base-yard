@@ -1,0 +1,198 @@
+/// Convex solids: overlap tests, and rays through them.
+namespace yard
+
+pub struct Hull { pub v: Vec<V3>, pub n: Vec<V3>, pub d: Vec<f32>, pub e: Vec<V3>, pub mid: V3, pub r: f32 }
+
+/// A floor-plan shape with up to four corners, standing between `lo` and `hi` at each corner.
+@derive(Copy)
+pub struct Part { pub n: u64, pub x: [f32; 4], pub z: [f32; 4], pub lo: [f32; 4], pub hi: [f32; 4] }
+
+pub fn Part.foot(p: Part, i: u64) -> V3 { v3(p.x[i % p.n], 0.0, p.z[i % p.n]) }
+pub fn Part.top(p: Part, i: u64) -> V3 { v3(p.x[i % p.n], p.hi[i % p.n], p.z[i % p.n]) }
+pub fn Part.under(p: Part, i: u64) -> V3 { v3(p.x[i % p.n], p.lo[i % p.n], p.z[i % p.n]) }
+pub fn Part.centre(p: Part) -> V3 {
+    let c = v3(0.0, 0.0, 0.0)
+    for i in 0..p.n { c = c.add(p.top(i)).add(p.under(i)) }
+    c.mul(0.5 / p.n.to_f32())
+}
+
+/// Outward, flat normal of side `i`.
+pub fn Part.side(p: Part, i: u64) -> V3 {
+    let a = p.foot(i)
+    let b = p.foot(i + 1)
+    let n = v3(b.z - a.z, 0.0, a.x - b.x).norm()
+    let c = p.centre()
+    if v3(a.x - c.x, 0.0, a.z - c.z).dot(n) < 0.0 { n.mul(-1.0) } else { n }
+}
+
+/// Height of the top surface above a point of the floor plan.
+pub fn Part.height(p: Part, x: f32, z: f32) -> f32 {
+    let a = p.top(0)
+    let n = p.top(1).sub(a).cross(p.top(2).sub(a))
+    a.y - (n.x * (x - a.x) + n.z * (z - a.z)) / n.y
+}
+
+fn Hull.face(mut h: Hull, a: V3, b: V3, c: V3) {
+    let n = b.sub(a).cross(c.sub(a)).norm()
+    if a.sub(h.mid).dot(n) < 0.0 { n = n.mul(-1.0) }
+    h.n.push(n)
+    h.d.push(n.dot(a))
+}
+
+fn Hull.edge(mut h: Hull, a: V3, b: V3) {
+    let d = b.sub(a).norm()
+    for e in h.e { if e.cross(d).len() < 0.001 { return } }
+    h.e.push(d)
+}
+
+/// A solid between two matching rings of corners.
+fn ring_hull(low: Vec<V3>, high: Vec<V3>) -> Hull {
+    let h = Hull { v: [], n: [], d: [], e: [], mid: v3(0.0, 0.0, 0.0), r: 0.0 }
+    let n = low.len()
+    for i in 0..n {
+        h.v.push(low[i])
+        h.v.push(high[i])
+        h.mid = h.mid.add(low[i]).add(high[i])
+    }
+    h.mid = h.mid.mul(0.5 / n.to_f32())
+    for p in h.v { h.r = fmax(h.r, p.sub(h.mid).len()) }
+    h.face(low[0], low[1], low[2])
+    h.face(high[0], high[1], high[2])
+    for i in 0..n {
+        let j = (i + 1) % n
+        h.face(low[i], low[j], high[i])
+        h.edge(low[i], low[j])
+        h.edge(high[i], high[j])
+        h.edge(low[i], high[i])
+    }
+    h
+}
+
+pub fn part_hull(p: Part) -> Hull {
+    let low: Vec<V3> = []
+    let high: Vec<V3> = []
+    for i in 0..p.n {
+        low.push(p.under(i))
+        high.push(p.top(i))
+    }
+    ring_hull(low, high)
+}
+
+pub fn box_hull(c: V3, x: V3, y: V3, h: V3) -> Hull {
+    let z = x.cross(y)
+    let low: Vec<V3> = []
+    let high: Vec<V3> = []
+    let sx: [f32; 4] = [-1.0, 1.0, 1.0, -1.0]
+    let sz: [f32; 4] = [-1.0, -1.0, 1.0, 1.0]
+    for i in 0u64..4 {
+        let q = c.add(x.mul(sx[i] * h.x)).add(z.mul(sz[i] * h.z))
+        low.push(q.sub(y.mul(h.y)))
+        high.push(q.add(y.mul(h.y)))
+    }
+    ring_hull(low, high)
+}
+
+/// An upright post, round enough for our purposes.
+pub fn post_hull(c: V3, r: f32, half: f32) -> Hull {
+    let low: Vec<V3> = []
+    let high: Vec<V3> = []
+    for i in 0u32..10 {
+        let q = c.add(heading(i.to_f32() * PI / 5.0).mul(r))
+        low.push(q.sub(v3(0.0, half, 0.0)))
+        high.push(q.add(v3(0.0, half, 0.0)))
+    }
+    ring_hull(low, high)
+}
+
+pub fn ball_hull(c: V3, r: f32) -> Hull {
+    // A stubby post with the ball's volume is close enough at these sizes.
+    post_hull(c, r * 0.93, r * 0.8)
+}
+
+pub fn Hull.moved(h: Hull, p: V3, yaw: f32) -> Hull {
+    let o = Hull { v: [], n: [], d: [], e: [], mid: h.mid.turn(yaw).add(p), r: h.r }
+    for q in h.v { o.v.push(q.turn(yaw).add(p)) }
+    for i in 0..h.n.len() {
+        let n = h.n[i].turn(yaw)
+        o.n.push(n)
+        o.d.push(h.d[i] + n.dot(p))
+    }
+    for q in h.e { o.e.push(q.turn(yaw)) }
+    o
+}
+
+fn Hull.apart(a: Hull, b: Hull, n: V3) -> bool {
+    let a0: f32 = 100000.0
+    let a1: f32 = -100000.0
+    let b0: f32 = 100000.0
+    let b1: f32 = -100000.0
+    for p in a.v {
+        let k = p.dot(n)
+        a0 = fmin(a0, k)
+        a1 = fmax(a1, k)
+    }
+    for p in b.v {
+        let k = p.dot(n)
+        b0 = fmin(b0, k)
+        b1 = fmax(b1, k)
+    }
+    a1 < b0 + 0.002 || b1 < a0 + 0.002
+}
+
+pub fn Hull.overlaps(a: Hull, b: Hull) -> bool {
+    let d = a.mid.sub(b.mid)
+    let r = a.r + b.r
+    if d.dot(d) > r * r { return false }
+    for n in a.n { if a.apart(b, n) { return false } }
+    for n in b.n { if a.apart(b, n) { return false } }
+    for x in a.e {
+        for y in b.e {
+            let n = x.cross(y)
+            if n.dot(n) > 0.0001 && a.apart(b, n.norm()) { return false }
+        }
+    }
+    true
+}
+
+pub const MISS: f32 = 100000.0
+
+/// How far along the ray the solid starts, 0 from inside it, or `MISS`.
+pub fn Hull.ray(h: Hull, o: V3, d: V3) -> f32 {
+    let t0: f32 = 0.0
+    let t1: f32 = MISS
+    for i in 0..h.n.len() {
+        let k = h.n[i].dot(d)
+        let gap = h.d[i] - h.n[i].dot(o)
+        if std.f32.abs(k) < 0.000001 {
+            if gap < 0.0 { return MISS }
+            continue
+        }
+        let t = gap / k
+        if k < 0.0 { t0 = fmax(t0, t) } else { t1 = fmin(t1, t) }
+        if t0 > t1 { return MISS }
+    }
+    t0
+}
+
+/// The same for a box given by its middle, axes and full size.
+pub fn box_ray(o: V3, d: V3, c: V3, x: V3, y: V3, z: V3, size: V3) -> f32 {
+    let t0: f32 = 0.0
+    let t1: f32 = MISS
+    let q = c.sub(o)
+    let ax: [V3; 3] = [x, y, z]
+    let hs: [f32; 3] = [size.x * 0.5, size.y * 0.5, size.z * 0.5]
+    for i in 0u64..3 {
+        let e = q.dot(ax[i])
+        let k = d.dot(ax[i])
+        if std.f32.abs(k) < 0.000001 {
+            if std.f32.abs(e) > hs[i] { return MISS }
+            continue
+        }
+        let a = (e - hs[i]) / k
+        let b = (e + hs[i]) / k
+        t0 = fmax(t0, fmin(a, b))
+        t1 = fmin(t1, fmax(a, b))
+        if t0 > t1 { return MISS }
+    }
+    t0
+}

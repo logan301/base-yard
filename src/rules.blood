@@ -1,0 +1,165 @@
+/// The building numbers from `data.blood`, unpacked, and which joints fit together.
+namespace yard
+
+/// Joint types: snapping joints, walls propping each other up, walls and roofs side by side, and bare ground.
+pub const J_SNAP: u32 = 0
+pub const J_PROP: u32 = 1
+pub const J_BESIDE: u32 = 2
+pub const J_GROUND: u32 = 3
+pub const NO_SOCK: u32 = 999
+
+@derive(Copy)
+pub struct Sock {
+    pub ty: u32
+    pub p: V3
+    pub f: V3
+    pub u: V3
+    pub male: bool
+    pub female: bool
+    pub male_dummy: bool
+    pub female_dummy: bool
+    pub no_stab: bool
+    pub single: bool
+    pub joint: u32
+    pub support: f32
+    pub size: V3
+    pub mid: V3
+    pub every: f32
+    pub from: f32
+    pub fixed: bool
+    pub angle: f32
+    pub busy_with: u32
+}
+
+/// A space that must be free. `only` means just the listed kinds block it; otherwise all but those do.
+pub struct Vol { pub hull: Hull, pub blocks: bool, pub players: bool, pub only: bool, pub kinds: u32 }
+
+@derive(Copy)
+pub struct Dirt { pub sock: u32, pub p: V3, pub under: bool }
+
+@derive(Copy)
+pub struct Info { pub mid: V3, pub half: V3, pub cost: f32, pub turns: bool, pub turns_after: bool, pub step: f32 }
+
+pub struct Rules {
+    pub socks: Vec<Vec<Sock>>
+    pub vols: Vec<Vec<Vol>>
+    pub dirt: Vec<Vec<Dirt>>
+    pub near: Vec<Vec<V3>>
+    pub info: Vec<Info>
+    pub sight: Vec<Vec<V3>>
+    pub outline: Vec<Hull>
+    /// Solid parts and their hulls, by shape and then grade.
+    pub parts: Vec<Vec<Part>>
+    pub solid: Vec<Vec<Hull>>
+}
+
+fn rows(s: str) -> Vec<Vec<f32>> {
+    let o: Vec<Vec<f32>> = []
+    for line in s.split("\n") {
+        let r: Vec<f32> = []
+        for w in line.split(" ") {
+            if w.len() > 0 { r.push((std.num.parse_f64(w) ?? 0.0).to_f32()) }
+        }
+        if r.len() > 1 { o.push(move r) }
+    }
+    o
+}
+
+fn at3(r: Vec<f32>, i: u64) -> V3 { v3(r[i], r[i + 1], r[i + 2]) }
+
+pub fn Rules.new() -> Rules {
+    let z = Rules { socks: [], vols: [], dirt: [], near: [], info: [], sight: [], outline: [], parts: [], solid: [] }
+    for k in 0..KINDS {
+        z.socks.push([])
+        z.vols.push([])
+        z.dirt.push([])
+        z.near.push([])
+        z.sight.push([])
+    }
+    for r in rows(sock_rows()) {
+        z.socks[r[0].to_u64()].push(Sock {
+            ty: r[1].to_u32(), p: at3(r, 2), f: at3(r, 5), u: at3(r, 8)
+            male: r[11] > 0.5, female: r[12] > 0.5, male_dummy: r[13] > 0.5, female_dummy: r[14] > 0.5
+            no_stab: r[15] > 0.5, single: r[16] > 0.5, joint: r[17].to_u32(), support: r[18]
+            size: at3(r, 19), mid: at3(r, 22), every: r[25], from: r[26], fixed: r[27] > 0.5, angle: r[28]
+            busy_with: if r[29] < 0.0 { NO_SOCK } else { r[29].to_u32() }
+        })
+    }
+    for r in rows(vol_rows()) {
+        let c = at3(r, 2)
+        let x = at3(r, 5)
+        let y = at3(r, 8)
+        let hull = match r[1].to_u32() {
+            0 => box_hull(c, x, y, at3(r, 11)),
+            1 => post_hull(c, r[11], r[12] * 0.5),
+            _ => ball_hull(c, r[11]),
+        }
+        let hits = r[14].to_u32()
+        z.vols[r[0].to_u64()].push(Vol { hull: hull, blocks: hits == 1 || hits == 3, players: hits > 1, only: r[15] > 0.5, kinds: r[16].to_u32() })
+    }
+    for r in rows(mod_rows()) { z.dirt[r[0].to_u64()].push(Dirt { sock: r[1].to_u32(), p: at3(r, 2), under: r[5] > 0.5 }) }
+    for r in rows(prox_rows()) { z.near[r[0].to_u64()].push(at3(r, 1)) }
+    for r in rows(los_rows()) { z.sight[r[0].to_u64()].push(at3(r, 1)) }
+    for r in rows(info_rows()) {
+        let i = Info { mid: at3(r, 1), half: at3(r, 4), cost: r[7], turns: r[8] > 0.5, turns_after: r[9] > 0.5, step: rad(r[10]) }
+        z.outline.push(box_hull(i.mid, v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), i.half))
+        z.info.push(i)
+    }
+    for f in 0..SHAPES {
+        for g in 0..GRADES {
+            let ps = solid_parts(f, g)
+            let hs: Vec<Hull> = []
+            for p in ps { hs.push(part_hull(p)) }
+            z.parts.push(move ps)
+            z.solid.push(move hs)
+        }
+    }
+    z
+}
+
+pub fn solid_at(shape: u32, grade: u32) -> u64 { (shape * GRADES + grade).to_u64() }
+
+/// Whether two joints could ever meet, wherever they are.
+pub fn Sock.fits(a: Sock, b: Sock) -> bool {
+    if a.ty != b.ty || a.ty == J_GROUND { return false }
+    if !(a.male || b.male) || !(a.female || b.female) { return false }
+    a.ty != J_SNAP || (a.joint == b.joint && a.joint != 0)
+}
+
+/// Whether two joints meet where their pieces stand.
+pub fn Sock.meets(a: Sock, ap: V3, ayaw: f32, b: Sock, bp: V3, byaw: f32) -> bool {
+    if !a.fits(b) { return false }
+    if a.ty != J_SNAP {
+        let ca = a.p.add(sock_mid(a)).turn(ayaw).add(ap)
+        let cb = b.p.add(sock_mid(b)).turn(byaw).add(bp)
+        let d = cb.sub(ca)
+        let reach = (a.size.len() + b.size.len()) * 0.5
+        if d.dot(d) > reach * reach { return false }
+        return thin_boxes_touch(d, a.size, a.f.turn(ayaw), b.size, b.f.turn(byaw))
+    }
+    let d = a.p.turn(ayaw).add(ap).sub(b.p.turn(byaw).add(bp))
+    if d.dot(d) > 0.0001 { return false }
+    let fa = a.f.turn(ayaw)
+    let fb = b.f.turn(byaw)
+    let k = fa.dot(fb)
+    if (a.male && a.female) || (b.male && b.female) { k = std.f32.abs(k) }
+    k > 0.99984
+}
+
+fn sock_mid(s: Sock) -> V3 {
+    let r = s.u.cross(s.f)
+    r.mul(s.mid.x).add(s.u.mul(s.mid.y)).add(s.f.mul(s.mid.z))
+}
+
+/// Upright boxes only, which is what every propping joint has.
+fn thin_boxes_touch(d: V3, sa: V3, fa: V3, sb: V3, fb: V3) -> bool {
+    if std.f32.abs(d.y) > (sa.y + sb.y) * 0.5 { return false }
+    let ra = v3(fa.z, 0.0, -fa.x)
+    let rb = v3(fb.z, 0.0, -fb.x)
+    for n in [fa, ra, fb, rb] {
+        let pa = (std.f32.abs(ra.dot(n)) * sa.x + std.f32.abs(fa.dot(n)) * sa.z) * 0.5
+        let pb = (std.f32.abs(rb.dot(n)) * sb.x + std.f32.abs(fb.dot(n)) * sb.z) * 0.5
+        if std.f32.abs(d.dot(n)) > pa + pb { return false }
+    }
+    true
+}

@@ -54,6 +54,7 @@
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
+    gl.frontFace(gl.CW); // x right, y up, z forward
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   };
   const compile = (type, src) => {
@@ -140,11 +141,6 @@
       s.buffer = clips[id]; s.playbackRate.value = rate; g.gain.value = vol;
       s.connect(g).connect(audio.destination); s.start();
     },
-    h_share: (p, n) => {
-      const url = location.href.split('#')[0] + '#b=' + text(p, n);
-      const done = (ok) => { if (!ok) history.replaceState(null, '', url); call('by_load', game, 'copied', ok ? 'yes' : 'no'); };
-      setTimeout(() => (navigator.clipboard ? navigator.clipboard.writeText(url).then(() => done(true), () => done(false)) : done(false)));
-    },
   };
 
   // ── Start ────────────────────────────────────────────────────────────────────────────────────
@@ -156,10 +152,7 @@
   ex.__wasm_call_ctors?.();
   resetGl();
   game = call('by_boot');
-  for (const k of ['best', 'set', 'base']) { const v = get(k); if (v) call('by_load', game, k, v); }
-  const openLink = () => { const m = /^#b=([\w-]+)$/.exec(location.hash); if (m) call('by_load', game, 'link', m[1]); };
-  openLink();
-  addEventListener('hashchange', openLink);
+  for (const k of ['set2', 'base2']) { const v = get(k); if (v) call('by_load', game, k, v); }
 
   view.addEventListener('webglcontextlost', (e) => e.preventDefault());
   view.addEventListener('webglcontextrestored', () => { resetGl(); call('by_regpu', game); });
@@ -172,11 +165,13 @@
   });
   addEventListener('keydown', (e) => {
     if (e.target.matches?.('input') || e.metaKey || e.altKey) return;
-    if (app.classList.contains('playing') && (['Space', 'Tab', 'Minus', 'Equal'].includes(e.code) || e.code.startsWith('Arrow') || e.ctrlKey)) e.preventDefault();
+    if (app.classList.contains('playing') && (['Space', 'Tab'].includes(e.code) || e.code.startsWith('Arrow') || e.ctrlKey)) e.preventDefault();
     if (!e.repeat) call('by_key', game, e.code, 1);
   });
   addEventListener('keyup', (e) => call('by_key', game, e.code, 0));
-  addEventListener('blur', () => { for (const k of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'KeyC', 'KeyG', 'ControlLeft']) call('by_key', game, k, 0); });
+  addEventListener('blur', () => { for (const k of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'KeyC', 'ControlLeft']) call('by_key', game, k, 0); });
+  // Crouch is Ctrl in the game, and Ctrl+W closes a tab: ask first.
+  addEventListener('beforeunload', (e) => { if (locked) e.preventDefault(); });
   addEventListener('contextmenu', (e) => { if (e.target === view || app.classList.contains('playing')) e.preventDefault(); });
   view.addEventListener('wheel', (e) => { e.preventDefault(); call('by_wheel', game, e.deltaY); }, { passive: false });
 

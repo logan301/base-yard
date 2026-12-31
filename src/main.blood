@@ -7,8 +7,7 @@ fn text(b: [u8]) -> str { b.to_vec().into_str_lossy() }
 pub fn by_boot() -> u64 {
     provide { Host } {
         let g = Game.new()
-        boot_gpu(g.shapes)
-        g.go_home()
+        boot_gpu()
         std.hot.box_new(move g)
     }
 }
@@ -16,7 +15,10 @@ pub fn by_boot() -> u64 {
 /// Uploads everything again after the browser throws the graphics away.
 @export("by_regpu")
 pub fn by_regpu(h: u64) {
-    provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => boot_gpu(g.shapes) } }
+    provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g =>
+        boot_gpu()
+        g.mow = true
+    } }
 }
 
 /// Sounds are made on the first click, when browsers allow audio.
@@ -40,7 +42,7 @@ pub fn by_key(h: u64, code: [u8], down: u32) {
 
 @export("by_look")
 pub fn by_look(h: u64, dx: f32, dy: f32) {
-    std.hot.with_box_mut<Game, ()>(h) { mut g => g.look(dx, dy) }
+    provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => g.look(dx, dy) } }
 }
 
 @export("by_press")

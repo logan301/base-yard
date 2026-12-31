@@ -1,268 +1,491 @@
-/// What each piece is made of. Meshes, collision, aiming and icons all read these parts.
+/// What each piece is made of: the solid parts you bump into, and the meshes you see.
 namespace yard
 
-pub const S_BOX: u32 = 0
-pub const S_TRI: u32 = 1
-/// A slab rising along +z: from `lo` at the near edge to `hi` at the far edge.
-pub const S_SLOPE: u32 = 2
-
-@derive(Copy)
-pub struct Part {
-    pub shape: u32
-    pub c: V3
-    pub h: V3
-    pub ry: f32
-    pub lo: f32
-    pub hi: f32
-    pub mat: f32
-}
-
-pub struct Shapes { pub parts: Vec<Part>, pub at: Vec<u64> }
-
-pub const M_GRADE: f32 = 0.0
-pub const M_DOOR: f32 = 5.0
-pub const M_SLATS: f32 = 6.0
-pub const M_ARMOR: f32 = 7.0
-pub const M_PLANK: f32 = 8.0
-pub const M_IRON: f32 = 9.0
-pub const M_CLOTH: f32 = 10.0
-pub const M_CLAY: f32 = 11.0
-pub const M_EMBER: f32 = 12.0
+pub const M_TWIG: f32 = 0.0
+pub const M_LOG: f32 = 1.0
+pub const M_STRAW: f32 = 2.0
+pub const M_LOGWALL: f32 = 3.0
+pub const M_DARKWOOD: f32 = 4.0
+pub const M_PLANKS: f32 = 5.0
+pub const M_STONE: f32 = 6.0
+pub const M_STONEIN: f32 = 7.0
+pub const M_SLABS: f32 = 8.0
+pub const M_SHEET: f32 = 9.0
+pub const M_PLY: f32 = 10.0
+pub const M_BEAM: f32 = 11.0
+pub const M_GRATE: f32 = 12.0
+pub const M_PLATE: f32 = 13.0
+pub const M_CONCRETE: f32 = 14.0
+pub const M_THATCH: f32 = 15.0
+pub const M_SHINGLE: f32 = 16.0
+pub const M_SLATE: f32 = 17.0
+pub const M_ROOFPLATE: f32 = 18.0
+pub const M_BLUE: f32 = 19.0
 pub const M_LEAF: f32 = 20.0
 pub const M_BARK: f32 = 21.0
 pub const M_ROCK: f32 = 22.0
 pub const M_GRASS: f32 = 23.0
 pub const M_LAND: f32 = 24.0
+pub const M_MALLET: f32 = 25.0
+pub const M_HANDLE: f32 = 26.0
+pub const M_PAPER: f32 = 27.0
 
-fn Shapes.put(mut s: Shapes, part: Part) { s.parts.push(part) }
+/// Height of a triangle tile, from the middle of its flat side to the opposite corner.
+pub const TRI_H: f32 = 2.59808
 
-/// A box from its low corner to its high corner.
-fn Shapes.span(mut s: Shapes, x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32, mat: f32) {
-    s.put(Part {
-        shape: S_BOX
-        c: v3((x0 + x1) * 0.5, (y0 + y1) * 0.5, (z0 + z1) * 0.5)
-        h: v3((x1 - x0) * 0.5, (y1 - y0) * 0.5, (z1 - z0) * 0.5)
-        ry: 0.0, lo: 0.0, hi: 0.0, mat: mat
-    })
+fn slab(x0: f32, z0: f32, x1: f32, z1: f32, y0: f32, y1: f32) -> Part {
+    Part { n: 4, x: [x0, x1, x1, x0], z: [z0, z0, z1, z1], lo: [y0; 4], hi: [y1; 4] }
 }
 
-fn Shapes.spin(mut s: Shapes, c: V3, h: V3, ry: f32, mat: f32) {
-    s.put(Part { shape: S_BOX, c: c, h: h, ry: ry, lo: 0.0, hi: 0.0, mat: mat })
+fn tri_slab(pad: f32, y0: f32, y1: f32) -> Part {
+    let w = 1.5 + pad * 1.732
+    Part { n: 3, x: [-w, w, 0.0, 0.0], z: [-pad, -pad, TRI_H + pad * 2.0, 0.0], lo: [y0; 4], hi: [y1; 4] }
 }
 
-fn Shapes.tri(mut s: Shapes, y0: f32, y1: f32) {
-    s.put(Part {
-        shape: S_TRI, c: v3(0.0, (y0 + y1) * 0.5, 0.0), h: v3(1.75, (y1 - y0) * 0.5, 1.75)
-        ry: 0.0, lo: 0.0, hi: 0.0, mat: M_GRADE
-    })
-}
+fn half_or(v: bool, a: f32, b: f32) -> f32 { if v { a } else { b } }
 
-fn Shapes.slope(mut s: Shapes, z0: f32, z1: f32, lo: f32, hi: f32) {
-    s.put(Part {
-        shape: S_SLOPE, c: v3(0.0, 0.0, (z0 + z1) * 0.5), h: v3(1.5, 0.12, (z1 - z0) * 0.5)
-        ry: 0.0, lo: lo, hi: hi, mat: M_GRADE
-    })
-}
-
-fn Shapes.kind(mut s: Shapes, k: u32) {
-    let g = M_GRADE
+/// The parts of a wall with a hole in it, looking along x.
+fn wall_parts(shape: u32) -> Vec<Part> {
     let t: f32 = 0.1
-    match k {
-        0 => s.span(-1.5, -1.6, -1.5, 1.5, 0.0, 1.5, g),
-        1 => s.tri(-1.6, 0.0),
+    match shape {
+        9 => [slab(-t, -1.5, t, -0.63, 0.0, 3.0), slab(-t, 0.63, t, 1.5, 0.0, 3.0), slab(-t, -0.63, t, 0.63, 2.22, 3.0)]
+        10 => [slab(-t, -1.5, t, -1.13, 0.0, 3.0), slab(-t, 1.13, t, 1.5, 0.0, 3.0), slab(-t, -1.13, t, 1.13, 0.0, 1.0), slab(-t, -1.13, t, 1.13, 2.3, 3.0)]
+        11 => [slab(-t, -1.5, t, -1.35, 0.0, 3.0), slab(-t, 1.35, t, 1.5, 0.0, 3.0), slab(-t, -1.35, t, 1.35, 2.85, 3.0)]
+        12 => [slab(-t, -1.5, t, 1.5, 0.0, 1.5)]
+        13 => [slab(-t, -1.5, t, 1.5, 0.0, 1.0)]
+        23 => [Part { n: 4, x: [-t, t, t, -t], z: [-1.5, -1.5, 1.5, 1.5], lo: [0.0; 4], hi: [0.02, 0.02, 3.0, 3.0] }]
+        24 => [Part { n: 4, x: [-t, t, t, -t], z: [-1.5, -1.5, 1.5, 1.5], lo: [0.0; 4], hi: [3.0, 3.0, 0.02, 0.02] }]
+        _ => [slab(-t, -1.5, t, 1.5, 0.0, 3.0)]
+    }
+}
+
+/// Where the edge of a tile is, straight out from (0, cz) at angle `a`.
+fn reach(tri: bool, cz: f32, a: f32) -> f32 {
+    let d = heading(a)
+    let best: f32 = 9.0
+    let n: u32 = if tri { 3 } else { 4 }
+    for i in 0..n {
+        let m = if tri { heading(PI + i.to_f32() * 2.0 * PI / 3.0) } else { heading(i.to_f32() * PI / 2.0) }
+        let gap = if tri { 0.866 - m.z * (cz - 0.866) } else { 1.5 - m.z * cz } - 0.06
+        let k = d.dot(m)
+        if k > 0.001 { best = fmin(best, gap / k) }
+    }
+    best
+}
+
+fn spiral_steps(tri: bool) -> Vec<Part> {
+    let o: Vec<Part> = []
+    let cz: f32 = if tri { 0.12 } else { -0.1 }
+    let from: f32 = if tri { -90.0 } else { -94.0 }
+    let each: f32 = if tri { 22.5 } else { 26.0 }
+    for i in 0u32..8 {
+        let a = rad(from + i.to_f32() * each)
+        let b = rad(from + (i + 1).to_f32() * each)
+        let p = heading(a).mul(reach(tri, cz, a))
+        let q = heading(b).mul(reach(tri, cz, b))
+        let y = 0.1875 * (i + 1).to_f32()
+        o.push(Part { n: 3, x: [0.0, p.x, q.x, 0.0], z: [cz, cz + p.z, cz + q.z, 0.0], lo: [y - 0.1875; 4], hi: [y; 4] })
+    }
+    o
+}
+
+fn flip_part(p: Part) -> Part {
+    let q = p
+    for i in 0u64..4 { q.x[i] = -p.x[i] }
+    q
+}
+
+fn stair_parts(shape: u32) -> Vec<Part> {
+    let o: Vec<Part> = []
+    let rise: f32 = 0.1875
+    for i in 0u32..7 {
+        let f = i.to_f32()
+        o.push(slab(0.08, 1.5 - (f + 1.0) * 0.2143, 1.42, 1.5 - f * 0.2143, f * rise, (f + 1.0) * rise))
+    }
+    if shape == K_STAIRL || shape == K_STAIRL2 {
+        o.push(slab(0.0, -1.5, 1.5, 0.0, 1.38, 1.5))
+        for i in 0u32..8 {
+            let f = i.to_f32()
+            o.push(slab(-(f + 1.0) * 0.1875, -1.42, -f * 0.1875, -0.08, 1.5 + f * rise, 1.5 + (f + 1.0) * rise))
+        }
+    } else {
+        o.push(slab(-1.5, -1.5, 1.5, 0.0, 1.38, 1.5))
+        for i in 0u32..8 {
+            let f = i.to_f32()
+            o.push(slab(-1.42, f * 0.1875, -0.08, (f + 1.0) * 0.1875, 1.5 + f * rise, 1.5 + (f + 1.0) * rise))
+        }
+    }
+    if shape == K_STAIRL2 || shape == K_STAIRU2 { for q in mut o { q = flip_part(q) } }
+    o
+}
+
+fn tri_frame(w: f32, y0: f32, y1: f32) -> Vec<Part> {
+    // Three bars, each from one outer corner to the next, with mitred ends.
+    let big = tri_slab(0.0, y0, y1)
+    let small = tri_slab(-w, y0, y1)
+    let o: Vec<Part> = []
+    for i in 0u64..3 {
+        let a = big.foot(i)
+        let b = big.foot(i + 1)
+        let c = small.foot(i + 1)
+        let d = small.foot(i)
+        o.push(Part { n: 4, x: [a.x, b.x, c.x, d.x], z: [a.z, b.z, c.z, d.z], lo: [y0; 4], hi: [y1; 4] })
+    }
+    o
+}
+
+pub fn solid_parts(shape: u32, g: u32) -> Vec<Part> {
+    match shape {
+        0 => {
+            if g > G_WOOD { return [slab(-1.6, -1.6, 1.6, 1.6, -3.0, 0.1)] }
+            let o: Vec<Part> = [slab(-1.55, -1.55, 1.55, 1.55, -0.15, 0.1)]
+            for x in [-1.42f32, 1.42] { for z in [-1.42f32, 1.42] { o.push(slab(x - 0.14, z - 0.14, x + 0.14, z + 0.14, -3.0, -0.15)) } }
+            o
+        }
+        1 => {
+            if g > G_WOOD { return [tri_slab(0.05, -3.0, 0.1)] }
+            let o: Vec<Part> = [tri_slab(0.03, -0.15, 0.1)]
+            for q in [v3(-1.3, 0.0, 0.12), v3(1.3, 0.0, 0.12), v3(0.0, 0.0, 2.36)] { o.push(slab(q.x - 0.14, q.z - 0.14, q.x + 0.14, q.z + 0.14, -3.0, -0.15)) }
+            o
+        }
         2 => {
-            s.span(-1.5, -1.2, 0.0, 1.5, -0.19, 0.38, g)
-            s.span(-1.5, -1.2, 0.38, 1.5, -0.38, 0.76, g)
-            s.span(-1.5, -1.2, 0.76, 1.5, -0.57, 1.14, g)
-        }
-        3 => s.span(-1.5, 0.0, -t, 1.5, 3.0, t, g),
-        4 => {
-            s.span(-1.5, 0.0, -t, -0.6, 3.0, t, g)
-            s.span(0.6, 0.0, -t, 1.5, 3.0, t, g)
-            s.span(-0.6, 2.2, -t, 0.6, 3.0, t, g)
-        }
-        5 => {
-            s.span(-1.5, 0.0, -t, -0.6, 3.0, t, g)
-            s.span(0.6, 0.0, -t, 1.5, 3.0, t, g)
-            s.span(-0.6, 2.2, -t, 0.6, 3.0, t, g)
-            s.span(-0.6, 0.0, -t, 0.6, 1.0, t, g)
-        }
-        6 => {
-            s.span(-1.5, 0.0, -t, -1.32, 3.0, t, g)
-            s.span(1.32, 0.0, -t, 1.5, 3.0, t, g)
-            s.span(-1.32, 2.76, -t, 1.32, 3.0, t, g)
-        }
-        7 => s.span(-1.5, 0.0, -t, 1.5, 1.5, t, g),
-        8 => s.span(-1.5, 0.0, -t, 1.5, 1.0, t, g),
-        9 => s.span(-1.5, -0.2, -1.5, 1.5, 0.0, 1.5, g),
-        10 => s.tri(-0.2, 0.0),
-        11 => {
-            s.span(-1.5, -0.2, -1.5, 1.5, 0.0, -1.22, g)
-            s.span(-1.5, -0.2, 1.22, 1.5, 0.0, 1.5, g)
-            s.span(-1.5, -0.2, -1.22, -1.22, 0.0, 1.22, g)
-            s.span(1.22, -0.2, -1.22, 1.5, 0.0, 1.22, g)
-        }
-        12 => {
-            for i in 0u32..3 {
-                let a = i.to_f32() * 2.0 * PI / 3.0
-                s.spin(heading(a).mul(TRI_IN - 0.12).add(v3(0.0, -0.1, 0.0)), v3(1.28, 0.1, 0.12), a, g)
-            }
-        }
-        13 => {
-            for i in 0u32..5 {
+            let o: Vec<Part> = []
+            for i in 0u32..8 {
                 let f = i.to_f32()
-                s.span(-1.4, 0.05 + f * 0.25, -1.4 + f * 0.36, -0.4, 0.25 + f * 0.25, -1.04 + f * 0.36, g)
+                o.push(slab(f * 0.375, -0.75, (f + 1.0) * 0.375, 0.75, f * 0.1875 - 0.1, (f + 1.0) * 0.1875))
             }
-            s.span(-1.4, 1.3, 0.4, -0.4, 1.5, 1.4, g)
-            for i in 0u32..6 {
-                let f = i.to_f32()
-                s.span(-0.4 + f * 0.3, 1.55 + f * 0.25, 0.4, -0.1 + f * 0.3, 1.75 + f * 0.25, 1.4, g)
+            o
+        }
+        3 => [Part { n: 4, x: [0.0, 3.0, 3.0, 0.0], z: [-1.275, -1.275, 1.275, 1.275], lo: [-0.76, 0.6, 0.6, -0.76], hi: [-0.74, 0.76, 0.76, -0.74] }]
+        22 => [Part { n: 4, x: [0.0, 3.0, 3.0, 0.0], z: [-1.275, -1.275, 1.275, 1.275], lo: [0.0, 0.6, 0.6, 0.0], hi: [0.02, 0.78, 0.78, 0.02] }]
+        4 => [slab(-1.5, -1.5, 1.5, 1.5, -0.03, 0.1)]
+        5 => [tri_slab(0.0, -0.03, 0.1)]
+        6 => [slab(-1.5, -1.5, 1.5, -1.32, -0.1, 0.1), slab(-1.5, 1.32, 1.5, 1.5, -0.1, 0.1), slab(-1.5, -1.32, -1.32, 1.32, -0.1, 0.1), slab(1.32, -1.32, 1.5, 1.32, -0.1, 0.1)]
+        7 => tri_frame(0.16, -0.1, 0.1)
+        8 | 9 | 10 | 11 | 12 | 13 | 23 | 24 => wall_parts(shape)
+        14 | 15 | 20 | 21 => stair_parts(shape)
+        16 => spiral_steps(false)
+        17 => spiral_steps(true)
+        18 => [Part { n: 3, x: [-1.5, 1.5, 0.0, 0.0], z: [0.866, 0.866, -1.732, 0.0], lo: [0.0, 0.0, 3.0, 0.0], hi: [0.25, 0.25, 3.25, 0.0] }]
+        _ => [Part { n: 4, x: [-1.5, 1.5, 1.5, -1.5], z: [1.5, 1.5, -1.5, -1.5], lo: [0.0, 0.0, 3.0, 3.0], hi: [0.25, 0.25, 3.25, 3.25] }]
+    }
+}
+
+// ── Meshes ────────────────────────────────────────────────────────────────────────────────────
+
+fn push3(mut o: Vec<f32>, v: V3) {
+    o.push(v.x)
+    o.push(v.y)
+    o.push(v.z)
+}
+
+pub fn push_vertex(mut o: Vec<f32>, p: V3, n: V3, mat: f32) {
+    push3(mut o, p)
+    push3(mut o, n)
+    if std.f32.abs(n.y) > 0.8 {
+        o.push(p.x)
+        o.push(p.z)
+    } else {
+        let t = v3(n.z, 0.0, -n.x).norm()
+        o.push(p.dot(t))
+        o.push(p.y)
+    }
+    o.push(mat)
+}
+
+/// A triangle facing roughly along `out`.
+pub fn push_tri(mut o: Vec<f32>, a: V3, b: V3, c: V3, out: V3, mat: f32) {
+    let n = b.sub(a).cross(c.sub(a)).norm()
+    if n.dot(out) < 0.0 {
+        push_tri(mut o, a, c, b, out, mat)
+        return
+    }
+    push_vertex(mut o, a, n, mat)
+    push_vertex(mut o, b, n, mat)
+    push_vertex(mut o, c, n, mat)
+}
+
+pub fn push_quad(mut o: Vec<f32>, a: V3, b: V3, c: V3, d: V3, out: V3, mat: f32) {
+    push_tri(mut o, a, b, c, out, mat)
+    push_tri(mut o, a, c, d, out, mat)
+}
+
+fn push_part(mut o: Vec<f32>, p: Part, top: f32, side: f32, under: f32) {
+    let up = v3(0.0, 1.0, 0.0)
+    push_tri(mut o, p.top(0), p.top(1), p.top(2), up, top)
+    push_tri(mut o, p.under(0), p.under(1), p.under(2), up.mul(-1.0), under)
+    if p.n == 4 {
+        push_tri(mut o, p.top(0), p.top(2), p.top(3), up, top)
+        push_tri(mut o, p.under(0), p.under(2), p.under(3), up.mul(-1.0), under)
+    }
+    for i in 0..p.n { push_quad(mut o, p.under(i), p.under(i + 1), p.top(i + 1), p.top(i), p.side(i), side) }
+}
+
+fn push_box(mut o: Vec<f32>, x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32, mat: f32) {
+    push_part(mut o, slab(x0, z0, x1, z1, y0, y1), mat, mat, mat)
+}
+
+/// A beam between two points: `w` thick across, `t` thick along `flat`.
+fn push_beam(mut o: Vec<f32>, a: V3, b: V3, flat: V3, w: f32, t: f32, mat: f32) {
+    let d = b.sub(a).norm()
+    let s = d.cross(flat).norm().mul(w * 0.5)
+    let f = flat.mul(t * 0.5)
+    let c: Vec<V3> = []
+    for q in [a, b] {
+        c.push(q.sub(s).sub(f))
+        c.push(q.add(s).sub(f))
+        c.push(q.add(s).add(f))
+        c.push(q.sub(s).add(f))
+    }
+    for i in 0u64..4 {
+        let j = (i + 1) % 4
+        let out = c[i].add(c[j]).mul(0.5).sub(a)
+        push_quad(mut o, c[i], c[j], c[j + 4], c[i + 4], out, mat)
+    }
+    push_quad(mut o, c[0], c[1], c[2], c[3], d.mul(-1.0), mat)
+    push_quad(mut o, c[4], c[5], c[6], c[7], d, mat)
+}
+
+struct Look { hard: f32, soft: f32, edge: f32, top: f32, under: f32, beam: f32, roof: f32, tread: f32, base: f32 }
+
+fn look_of(g: u32) -> Look {
+    match g {
+        0 => Look { hard: M_TWIG, soft: M_TWIG, edge: M_LOG, top: M_STRAW, under: M_TWIG, beam: M_LOG, roof: M_THATCH, tread: M_LOG, base: M_LOG }
+        1 => Look { hard: M_LOGWALL, soft: M_DARKWOOD, edge: M_DARKWOOD, top: M_PLANKS, under: M_PLANKS, beam: M_DARKWOOD, roof: M_SHINGLE, tread: M_PLANKS, base: M_DARKWOOD }
+        2 => Look { hard: M_STONE, soft: M_STONEIN, edge: M_STONEIN, top: M_SLABS, under: M_DARKWOOD, beam: M_STONEIN, roof: M_SLATE, tread: M_SLABS, base: M_STONE }
+        3 => Look { hard: M_SHEET, soft: M_PLY, edge: M_BEAM, top: M_GRATE, under: M_GRATE, beam: M_BEAM, roof: M_SHEET, tread: M_GRATE, base: M_SHEET }
+        _ => Look { hard: M_PLATE, soft: M_PLATE, edge: M_BEAM, top: M_CONCRETE, under: M_CONCRETE, beam: M_BEAM, roof: M_ROOFPLATE, tread: M_PLATE, base: M_CONCRETE }
+    }
+}
+
+/// A wall: hard side towards +x, soft side towards -x.
+fn wall_mesh(mut o: Vec<f32>, shape: u32, g: u32) {
+    let k = look_of(g)
+    let x = v3(1.0, 0.0, 0.0)
+    let up = v3(0.0, 1.0, 0.0)
+    let thin: f32 = if g == G_TWIG { 0.5 } else { 1.0 }
+    for p in wall_parts(shape) {
+        let q = p
+        for i in 0u64..4 { q.x[i] = p.x[i] * thin }
+        for i in 0u64..4 {
+            let n = q.side(i)
+            let mat = if n.x > 0.5 { k.hard } else if n.x < -0.5 { k.soft } else { k.edge }
+            push_quad(mut o, q.under(i), q.under(i + 1), q.top(i + 1), q.top(i), n, mat)
+        }
+        push_quad(mut o, q.top(0), q.top(1), q.top(2), q.top(3), up, k.edge)
+        push_quad(mut o, q.under(0), q.under(1), q.under(2), q.under(3), up.mul(-1.0), k.edge)
+    }
+    let tall: f32 = match shape { 12 => 1.5, 13 => 1.0, _ => 3.0 }
+    let whole = shape == K_WALL || shape == K_HALF || shape == K_LOW
+    let slope = shape == F_WALLTRI || shape == F_WALLTRI2
+    let e: f32 = if shape == F_WALLTRI2 { -1.0 } else { 1.0 }
+    if g == G_TWIG {
+        push_beam(mut o, v3(0.0, 0.07, -1.5), v3(0.0, 0.07, 1.5), x, 0.14, 0.18, M_LOG)
+        if slope { push_beam(mut o, v3(0.0, 0.0, -1.5 * e), v3(0.0, 2.93, 1.5 * e), x, 0.14, 0.18, M_LOG) }
+        else { push_beam(mut o, v3(0.0, tall - 0.07, -1.5), v3(0.0, tall - 0.07, 1.5), x, 0.14, 0.18, M_LOG) }
+        if shape == K_WALL {
+            for y in [0.75f32, 1.5, 2.25] { push_beam(mut o, v3(0.0, y, -1.5), v3(0.0, y, 1.5), x, 0.09, 0.17, M_LOG) }
+            push_beam(mut o, v3(-0.08, 0.1, -1.42), v3(-0.08, 2.9, 1.42), x, 0.12, 0.07, M_LOG)
+            push_beam(mut o, v3(-0.08, 2.9, -1.42), v3(-0.08, 0.1, 1.42), x, 0.12, 0.07, M_LOG)
+        }
+        if shape == K_FRAME || shape == K_DOORWAY || shape == K_WINDOW {
+            for z in [-1.43f32, 1.43] { push_beam(mut o, v3(0.0, 0.0, z), v3(0.0, 3.0, z), x, 0.14, 0.18, M_LOG) }
+        }
+    }
+    if g >= G_METAL && (whole || slope) {
+        let w: f32 = if g == G_METAL { 0.13 } else { 0.11 }
+        // Steel frame, standing proud of the soft side. Armored walls have it on both.
+        for s in [-1.0f32, 1.0] {
+            if s > 0.0 && g == G_METAL { continue }
+            let at = s * 0.1
+            push_beam(mut o, v3(at, w * 0.5, -1.5), v3(at, w * 0.5, 1.5), x, w, 0.05, M_BEAM)
+            if slope {
+                push_beam(mut o, v3(at, 0.05, -1.45 * e), v3(at, 2.9, 1.45 * e), x, w, 0.05, M_BEAM)
+                push_beam(mut o, v3(at, 0.0, 1.44 * e), v3(at, 2.9, 1.44 * e), x, w, 0.05, M_BEAM)
+            } else {
+                push_beam(mut o, v3(at, tall - w * 0.5, -1.5), v3(at, tall - w * 0.5, 1.5), x, w, 0.05, M_BEAM)
+                for z in [-1.44f32, 1.44] { push_beam(mut o, v3(at, 0.0, z), v3(at, tall, z), x, w, 0.05, M_BEAM) }
             }
         }
-        14 => {
-            for i in 0u32..5 {
-                let f = i.to_f32()
-                s.span(-1.4, 0.05 + f * 0.25, -1.4 + f * 0.36, -0.08, 0.25 + f * 0.25, -1.04 + f * 0.36, g)
-            }
-            s.span(-1.4, 1.3, 0.4, 1.4, 1.5, 1.4, g)
-            for i in 0u32..6 {
-                let f = i.to_f32()
-                s.span(0.08, 1.55 + f * 0.25, 0.1 - f * 0.3, 1.4, 1.75 + f * 0.25, 0.4 - f * 0.3, g)
-            }
+        if shape == K_WALL && g == G_METAL {
+            for y in [1.0f32, 2.3] { push_beam(mut o, v3(-0.1, y, -1.4), v3(-0.1, y, 1.4), x, 0.07, 0.05, M_BEAM) }
+            push_beam(mut o, v3(-0.1, 0.1, -1.4), v3(-0.1, 1.0, 1.4), x, 0.07, 0.04, M_BEAM)
+            push_beam(mut o, v3(-0.1, 1.0, 1.4), v3(-0.1, 2.3, -1.4), x, 0.07, 0.04, M_BEAM)
+            push_beam(mut o, v3(-0.1, 2.3, -1.4), v3(-0.1, 2.9, 1.4), x, 0.07, 0.04, M_BEAM)
         }
-        15 => s.slope(-1.5, 1.5, 0.0, 3.0),
-        16 => s.slope(0.0, 3.0, 0.0, -0.75),
-        17 | 18 | 19 => {
-            let m: f32 = if k == K_DWOOD { M_PLANK } else if k == K_DMETAL { M_DOOR } else { M_ARMOR }
-            s.span(-0.6, 0.0, -0.05, 0.6, 2.2, 0.05, m)
-            s.span(0.38, 1.0, -0.11, 0.48, 1.22, 0.11, M_IRON)
+        if shape == K_WALL && g == G_TOP {
+            for y in [1.0f32, 1.97] { push_beam(mut o, v3(-0.1, y, -1.4), v3(-0.1, y, 1.4), x, 0.1, 0.05, M_BEAM) }
+            push_beam(mut o, v3(0.1, 2.45, -1.4), v3(0.1, 2.45, 1.4), x, 0.04, 0.04, M_BEAM)
         }
-        20 => {
-            for i in 0u32..9 {
-                let y = i.to_f32() * 0.306
-                s.span(-1.32, y + 0.012, -0.05, 1.32, y + 0.306, 0.05, M_SLATS)
-            }
+    }
+    if g >= G_METAL && (shape == K_DOORWAY || shape == K_WINDOW || shape == K_FRAME) {
+        let a: f32 = match shape { 9 => 0.63, 10 => 1.13, _ => 1.35 }
+        let y0: f32 = if shape == K_WINDOW { 1.0 } else { 0.0 }
+        let y1: f32 = match shape { 9 => 2.22, 10 => 2.3, _ => 2.85 }
+        for z in [-a, a] { push_beam(mut o, v3(0.0, y0, z), v3(0.0, y1, z), x, 0.09, 0.25, M_BEAM) }
+        push_beam(mut o, v3(0.0, y1, -a), v3(0.0, y1, a), x, 0.09, 0.25, M_BEAM)
+    }
+}
+
+/// A floor or foundation top, with the beams seen from below.
+fn floor_mesh(mut o: Vec<f32>, tri: bool, g: u32) {
+    let k = look_of(g)
+    let p = if tri { tri_slab(0.0, -0.03, 0.1) } else { slab(-1.5, -1.5, 1.5, 1.5, -0.03, 0.1) }
+    push_part(mut o, p, k.top, k.edge, k.under)
+    if g == G_STONE { return }
+    let y: f32 = -0.03
+    let t: f32 = if g == G_TWIG { 0.17 } else { 0.1 }
+    let up = v3(0.0, 1.0, 0.0)
+    for i in 0..p.n {
+        let a = p.foot(i)
+        let b = p.foot(i + 1)
+        let c = v3(p.centre().x, 0.0, p.centre().z)
+        let pull = t * 0.5 / p.side(i).dot(a.sub(c))
+        let off = v3(0.0, if g == G_TWIG { 0.03 } else { y }, 0.0)
+        push_beam(mut o, a.add(c.sub(a).mul(pull)).add(off), b.add(c.sub(b).mul(pull)).add(off), up, t, if g == G_TWIG { 0.19 } else { 0.09 }, k.beam)
+    }
+    if !tri {
+        push_beam(mut o, v3(-1.5, y, 0.0), v3(1.5, y, 0.0), up, if g == G_WOOD { 0.28 } else { 0.08 }, 0.07, k.beam)
+        if g != G_WOOD { for x in [-0.75f32, 0.0, 0.75] { push_beam(mut o, v3(x, y, -1.5), v3(x, y, 1.5), up, 0.07, 0.06, k.beam) } }
+    }
+}
+
+fn found_mesh(mut o: Vec<f32>, tri: bool, g: u32) {
+    let k = look_of(g)
+    let pad: f32 = 0.05
+    if g > G_WOOD {
+        let p = if tri { tri_slab(pad, -3.0, 0.02) } else { slab(-1.55, -1.55, 1.55, 1.55, -3.0, 0.02) }
+        push_part(mut o, p, k.top, k.base, k.edge)
+        // The lip round the top.
+        let q = if tri { tri_slab(pad + 0.02, if g == G_TOP { -0.25 } else { -0.04 }, 0.1) } else { slab(-1.57, -1.57, 1.57, 1.57, if g == G_TOP { -0.25 } else { -0.04 }, 0.1) }
+        push_part(mut o, q, k.top, if g == G_TOP { M_BEAM } else { k.edge }, k.edge)
+        return
+    }
+    let q = if tri { tri_slab(0.0, 0.0, 0.1) } else { slab(-1.5, -1.5, 1.5, 1.5, 0.0, 0.1) }
+    push_part(mut o, q, k.top, k.edge, k.under)
+    let up = v3(0.0, 1.0, 0.0)
+    let c = v3(0.0, 0.0, if tri { 0.866 } else { 0.0 })
+    for i in 0..q.n {
+        let a = q.foot(i)
+        let b = q.foot(i + 1)
+        let ia = a.add(c.sub(a).norm().mul(0.12))
+        let ib = b.add(c.sub(b).norm().mul(0.12))
+        push_beam(mut o, v3(a.x, -0.03, a.z), v3(b.x, -0.03, b.z), up, 0.26, 0.28, k.base)
+        push_box(mut o, ia.x - 0.14, -3.0, ia.z - 0.14, ia.x + 0.14, 0.13, ia.z + 0.14, k.base)
+        let along = ib.sub(ia).norm()
+        let face = q.side(i)
+        push_beam(mut o, ia.add(v3(0.0, -0.85, 0.0)), ia.add(along.mul(0.7)).add(v3(0.0, -0.12, 0.0)), face, 0.11, 0.11, k.base)
+        push_beam(mut o, ib.add(v3(0.0, -0.85, 0.0)), ib.sub(along.mul(0.7)).add(v3(0.0, -0.12, 0.0)), face, 0.11, 0.11, k.base)
+    }
+}
+
+/// Side rails for a flight of stairs from `a` up to `b`, `w` apart.
+fn rails(mut o: Vec<f32>, a: V3, b: V3, across: V3, w: f32, mat: f32) {
+    for s in [-0.5f32, 0.5] {
+        let off = across.mul(w * s).add(v3(0.0, -0.04, 0.0))
+        push_beam(mut o, a.add(off), b.add(off), across, 0.24, 0.1, mat)
+    }
+}
+
+fn stairs_mesh(mut o: Vec<f32>, shape: u32, g: u32) {
+    let k = look_of(g)
+    for p in solid_parts(shape, g) {
+        let q = p
+        // Treads are boards with gaps between them, not solid blocks.
+        let deep = p.hi[0] - p.lo[0]
+        for i in 0u64..4 { q.lo[i] = p.hi[i] - fmin(deep, if shape == K_STEPS { 0.07 } else { 0.09 }) }
+        let flat = p.hi[0] == 1.5 && p.lo[0] < 1.4 && p.lo[0] > 1.35
+        push_part(mut o, q, if flat { k.top } else { k.tread }, k.beam, k.beam)
+    }
+    let m: f32 = if shape == K_STAIRL2 || shape == K_STAIRU2 { -1.0 } else { 1.0 }
+    let x = v3(1.0, 0.0, 0.0)
+    let z = v3(0.0, 0.0, 1.0)
+    match shape {
+        2 => rails(mut o, v3(0.0, 0.03, 0.0), v3(3.0, 1.45, 0.0), z, 1.5, k.beam)
+        14 | 20 => {
+            rails(mut o, v3(0.75 * m, 0.08, 1.45), v3(0.75 * m, 1.45, -0.05), x, 1.42, k.beam)
+            rails(mut o, v3(-0.75 * m, 1.52, 0.0), v3(-0.75 * m, 2.95, 1.5), x, 1.42, k.beam)
         }
-        21 => {
-            s.span(-1.22, -0.12, -1.22, 1.22, -0.02, 1.22, M_DOOR)
-            s.span(-0.2, -0.02, 0.8, 0.2, 0.04, 0.88, M_IRON)
+        15 | 21 => {
+            rails(mut o, v3(0.75 * m, 0.08, 1.45), v3(0.75 * m, 1.45, -0.05), x, 1.42, k.beam)
+            rails(mut o, v3(0.0, 1.52, -0.75), v3(-1.5 * m, 2.95, -0.75), z, 1.42, k.beam)
         }
-        22 => {
-            for i in 0u32..5 {
-                let x = -0.48 + i.to_f32() * 0.24
-                s.span(x - 0.025, 1.0, -0.025, x + 0.025, 2.2, 0.025, M_IRON)
-            }
-            s.span(-0.6, 1.36, -0.02, 0.6, 1.42, 0.02, M_IRON)
-            s.span(-0.6, 1.78, -0.02, 0.6, 1.84, 0.02, M_IRON)
-        }
-        23 => {
-            s.span(-0.6, 0.0, -0.32, 0.6, 1.75, 0.26, M_PLANK)
-            s.span(-0.68, 1.75, -0.36, 0.68, 1.87, 0.36, M_PLANK)
-            s.span(-0.56, 0.1, 0.26, -0.03, 1.68, 0.31, M_PLANK)
-            s.span(0.03, 0.1, 0.26, 0.56, 1.68, 0.31, M_PLANK)
-            s.span(-0.12, 0.75, 0.31, -0.07, 1.05, 0.36, M_IRON)
-            s.span(0.07, 0.75, 0.31, 0.12, 1.05, 0.36, M_IRON)
-        }
-        24 => {
-            s.span(-0.95, 0.06, -0.42, 0.95, 0.7, 0.42, M_PLANK)
-            s.span(-1.0, 0.7, -0.46, 1.0, 0.86, 0.46, M_PLANK)
-            s.span(-0.75, 0.0, -0.45, -0.6, 0.88, 0.48, M_IRON)
-            s.span(0.6, 0.0, -0.45, 0.75, 0.88, 0.48, M_IRON)
-        }
-        25 => {
-            s.span(-0.42, 0.0, -0.95, 0.42, 0.09, 0.95, M_CLOTH)
-            s.span(-0.34, 0.09, 0.5, 0.34, 0.19, 0.88, M_CLOTH)
-        }
-        26 => {
-            for i in 0u32..3 {
-                let a = i.to_f32() * PI / 3.0
-                s.spin(v3(0.0, 0.55, 0.0), v3(0.52, 0.55, 0.3), a, M_CLAY)
-                s.spin(v3(0.0, 1.3, 0.0), v3(0.33, 0.25, 0.19), a, M_CLAY)
-            }
-            s.span(-0.2, 0.2, 0.4, 0.2, 0.55, 0.54, M_EMBER)
-        }
+        16 => push_box(mut o, -0.09, 0.0, -0.19, 0.09, 1.55, -0.01, k.beam)
+        17 => push_box(mut o, -0.09, 0.0, 0.03, 0.09, 1.55, 0.21, k.beam)
         _ => {}
     }
 }
 
-pub fn Shapes.new() -> Shapes {
-    let s = Shapes { parts: [], at: [] }
-    for k in 0u32..KINDS {
-        s.at.push(s.parts.len())
-        s.kind(k)
+fn ramp_mesh(mut o: Vec<f32>, low: bool, g: u32) {
+    let k = look_of(g)
+    let y0: f32 = if low { 0.0 } else { -0.75 }
+    let z = v3(0.0, 0.0, 1.0)
+    for s in [-0.85f32, 0.85] {
+        let p = Part { n: 4, x: [0.0, 3.0, 3.0, 0.0], z: [s - 0.42, s - 0.42, s + 0.42, s + 0.42], lo: [y0 - 0.04, 0.68, 0.68, y0 - 0.04], hi: [y0 + 0.03, 0.76, 0.76, y0 + 0.03] }
+        push_part(mut o, p, k.tread, k.beam, k.beam)
+        for x in [1.4f32, 2.7] {
+            let y = y0 + (0.72 - y0) * x / 3.0
+            for q in [s - 0.32, s + 0.32] { push_beam(mut o, v3(x, y0 - 0.4, q), v3(x, y, q), z, 0.1, 0.1, k.beam) }
+        }
     }
-    s.at.push(s.parts.len())
-    s
-}
-
-pub fn Shapes.from(s: Shapes, k: u32) -> u64 { s.at[k.to_u64()] }
-pub fn Shapes.to(s: Shapes, k: u32) -> u64 { s.at[k.to_u64() + 1] }
-
-/// One flat face, wound counter-clockwise seen from outside.
-@derive(Copy)
-pub struct Face { pub a: V3, pub b: V3, pub c: V3, pub d: V3, pub tri: bool, pub mat: f32 }
-
-pub fn Face.normal(f: Face) -> V3 { f.b.sub(f.a).cross(f.c.sub(f.a)).norm() }
-
-fn quad(a: V3, b: V3, c: V3, d: V3, mat: f32) -> Face {
-    Face { a: a, b: b, c: c, d: d, tri: false, mat: mat }
-}
-
-/// Corner `i` of a triangle tile, counter-clockwise from above.
-pub fn tri_corner(i: u32, y: f32) -> V3 {
-    let p = heading(PI / 3.0 + i.to_f32() * 2.0 * PI / 3.0).mul(1.7320508)
-    v3(p.x, y, p.z)
-}
-
-fn block_faces(mut out: Vec<Face>, c: [V3; 8], mat: f32) {
-    out.push(quad(c[4], c[5], c[6], c[7], mat))
-    out.push(quad(c[3], c[2], c[1], c[0], mat))
-    out.push(quad(c[0], c[1], c[5], c[4], mat))
-    out.push(quad(c[1], c[2], c[6], c[5], mat))
-    out.push(quad(c[2], c[3], c[7], c[6], mat))
-    out.push(quad(c[3], c[0], c[4], c[7], mat))
-}
-
-pub fn part_faces(p: Part, mut out: Vec<Face>) {
-    let y0 = p.c.y - p.h.y
-    let y1 = p.c.y + p.h.y
-    if p.shape == S_TRI {
-        let a0 = tri_corner(0, y0)
-        let b0 = tri_corner(1, y0)
-        let c0 = tri_corner(2, y0)
-        let a1 = tri_corner(0, y1)
-        let b1 = tri_corner(1, y1)
-        let c1 = tri_corner(2, y1)
-        out.push(Face { a: a1, b: b1, c: c1, d: c1, tri: true, mat: p.mat })
-        out.push(Face { a: c0, b: b0, c: a0, d: a0, tri: true, mat: p.mat })
-        out.push(quad(a0, b0, b1, a1, p.mat))
-        out.push(quad(b0, c0, c1, b1, p.mat))
-        out.push(quad(c0, a0, a1, c1, p.mat))
-        return
+    for x in [0.5f32, 1.4, 2.7] {
+        let y = y0 + (0.72 - y0) * x / 3.0 - 0.09
+        push_beam(mut o, v3(x, y, -1.27), v3(x, y, 1.27), v3(0.0, 1.0, 0.0), 0.1, 0.08, k.beam)
     }
-    let z0 = p.c.z - p.h.z
-    let z1 = p.c.z + p.h.z
-    let x = p.h.x
-    if p.shape == S_SLOPE {
-        let d = p.h.y * 2.0
-        let c: [V3; 8] = [
-            v3(-x, p.lo - d, z0), v3(-x, p.hi - d, z1), v3(x, p.hi - d, z1), v3(x, p.lo - d, z0),
-            v3(-x, p.lo, z0), v3(-x, p.hi, z1), v3(x, p.hi, z1), v3(x, p.lo, z0),
-        ]
-        block_faces(mut out, c, p.mat)
-        return
+}
+
+fn roof_mesh(mut o: Vec<f32>, shape: u32, g: u32) {
+    let k = look_of(g)
+    let p = solid_parts(shape, g)[0]
+    for i in 0u64..4 { p.lo[i] = p.lo[i] + 0.1 }
+    push_part(mut o, p, k.roof, k.edge, if g == G_METAL { M_PLY } else if g == G_TOP { M_BEAM } else { k.under })
+    if g == G_METAL || shape == K_TRIROOF { return }
+    let n = v3(0.0, 0.7071, 0.7071)
+    for x in [-1.42f32, -0.5, 0.5, 1.42] { push_beam(mut o, v3(x, 0.04, 1.46), v3(x, 3.0, -1.5), n, 0.11, 0.1, k.beam) }
+}
+
+pub fn piece_mesh(shape: u32, g: u32) -> Vec<f32> {
+    let o: Vec<f32> = []
+    match shape {
+        0 => found_mesh(mut o, false, g)
+        1 => found_mesh(mut o, true, g)
+        2 | 14 | 15 | 16 | 17 | 20 | 21 => stairs_mesh(mut o, shape, g)
+        3 => ramp_mesh(mut o, false, g)
+        22 => ramp_mesh(mut o, true, g)
+        4 => floor_mesh(mut o, false, g)
+        5 => floor_mesh(mut o, true, g)
+        6 | 7 => {
+            let k = look_of(g)
+            for p in solid_parts(shape, g) { push_part(mut o, p, k.beam, k.beam, k.beam) }
+        }
+        18 | 19 => roof_mesh(mut o, shape, g)
+        _ => wall_mesh(mut o, shape, g)
     }
-    let hx = p.h.x
-    let hz = p.h.z
-    let base = v3(p.c.x, 0.0, p.c.z)
-    let k0 = v3(-hx, 0.0, -hz).turn(p.ry).add(base)
-    let k1 = v3(-hx, 0.0, hz).turn(p.ry).add(base)
-    let k2 = v3(hx, 0.0, hz).turn(p.ry).add(base)
-    let k3 = v3(hx, 0.0, -hz).turn(p.ry).add(base)
-    let lo = v3(0.0, y0, 0.0)
-    let up = v3(0.0, y1, 0.0)
-    let c: [V3; 8] = [
-        k0.add(lo), k1.add(lo), k2.add(lo), k3.add(lo), k0.add(up), k1.add(up), k2.add(up), k3.add(up),
-    ]
-    block_faces(mut out, c, p.mat)
+    o
+}
+
+/// The rolled-out plan, held in front of you. Its space is right, up, forward from the eye.
+pub fn plan_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    let up = v3(0.0, 1.0, -0.6)
+    let a = v3(0.16, -0.33, 0.44)
+    let b = v3(0.45, -0.31, 0.47)
+    let c = v3(0.47, -0.19, 0.66)
+    let d = v3(0.18, -0.21, 0.63)
+    push_quad(mut o, a, b, c, d, up, M_BLUE)
+    push_quad(mut o, a, b, c, d, up.mul(-1.0), M_PAPER)
+    push_beam(mut o, a, d, v3(0.0, 1.0, 0.0), 0.03, 0.03, M_PAPER)
+    push_beam(mut o, b, c, v3(0.0, 1.0, 0.0), 0.03, 0.03, M_PAPER)
+    o
+}
+
+/// The wooden mallet, head up, gripped at the bottom right.
+pub fn hammer_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    let grip = v3(0.38, -0.44, 0.56)
+    let neck = v3(0.34, -0.16, 0.70)
+    let along = v3(-0.55, 0.12, 0.83).norm()
+    push_beam(mut o, grip, neck, along, 0.028, 0.034, M_HANDLE)
+    push_beam(mut o, neck.sub(along.mul(0.10)), neck.add(along.mul(0.10)), neck.sub(grip).norm(), 0.075, 0.09, M_MALLET)
+    o
 }

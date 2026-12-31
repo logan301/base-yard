@@ -69,11 +69,15 @@ fn vs_body() -> str {
     layout(location=5) in vec4 b;
     vec3 turn(vec3 v,float y){float c=cos(y),s=sin(y);return vec3(v.x*c+v.z*s,v.y,v.z*c-v.x*s);}
     vec3 place(out vec3 nn){
-      vec3 q=p; nn=n; float hinge=u[10].x;
-      if(hinge==1.){vec3 h=vec3(-.6,0,0);float t=b.y*1.8;q=h+turn(q-h,t);nn=turn(nn,t);}
-      if(hinge==2.)q.y=min(q.y+b.y*2.7,2.74);
-      if(hinge==3.){float t=b.y*1.75,c=cos(t),s=sin(t);vec3 h=vec3(0,-.07,-1.2);q-=h;
-        q=vec3(q.x,q.y*c+q.z*s,q.z*c-q.y*s)+h;nn=vec3(nn.x,nn.y*c+nn.z*s,nn.z*c-nn.y*s);}
+      vec3 q=p; nn=n;
+      if(u[10].x>8.){
+        // In hand: x right, y up, z forward from the eye. A swing tips it forwards and down.
+        float w=u[10].y,k=sin(clamp((1.-w)*1.6,0.,1.)*3.14159)*step(.001,w),c=cos(k*.95),z=sin(k*.95);
+        vec3 h=vec3(.34,-.46,.30);q-=h;
+        q=vec3(q.x-k*.10,q.y*c-q.z*z,q.z*c+q.y*z)+h;nn=vec3(nn.x,nn.y*c-nn.z*z,nn.z*c+nn.y*z);
+        q+=vec3(u[10].w*.008,-abs(u[10].w)*.008,k*.12);
+        nn=u[15].xyz*nn.x+u[16].xyz*nn.y+u[17].xyz*nn.z;
+        return EYE+u[15].xyz*q.x+u[16].xyz*q.y+u[17].xyz*q.z;}
       if(m>=20.&&m<24.)q*=b.x;
       q=turn(q,a.w)+a.xyz; nn=turn(nn,a.w);
       if(m==20.||m==23.){float w=sin(TIME*1.7+a.x*.35+a.z*.27)+.5*sin(TIME*3.1+a.x);
@@ -99,6 +103,7 @@ pub fn main_vs() -> str {
       wp=q;wn=nn;lp=p;ln=n;tuv=uv;inf=b;mat=m;
       sp=mat4(u[4],u[5],u[6],u[7])*vec4(q+nn*.05,1.);
       gl_Position=mat4(u[0],u[1],u[2],u[3])*vec4(q,1.);
+      if(u[10].x>8.)gl_Position.z=gl_Position.z*.05-gl_Position.w*.94;
     }
     """])
 }
@@ -119,34 +124,29 @@ pub fn main_fs() -> str {
       vec3 V=normalize(EYE-wp);vec3 N=normalize(wn);
       float far=length(EYE-wp);
       if(u[10].z>0.){
-        // Ghosts: flat blueprint sheets with a half-metre grid.
-        vec3 c=inf.z>1.5?(inf.z>2.5?vec3(.30,.62,.90):vec3(.90,.22,.14)):vec3(.42,.78,1.);
-        vec2 g=abs(fract(tuv*2.+.0001)-.5);
-        float w=fwidth(tuv.x)*2.+fwidth(tuv.y)*2.;
-        float line=1.-smoothstep(0.,w+.03,.5-max(g.x,g.y));
-        float rim=pow(1.-abs(dot(N,V)),2.);
-        float k=inf.z>2.5?.20:.36;
-        o=vec4(c*(.75+.5*line+rim*.6),clamp(k+line*.34+rim*.3+.05*sin(TIME*4.),0.,.9));
+        // The guide: see-through blue where it fits, red where it does not.
+        float rim=pow(1.-abs(dot(N,V)),2.),line=step(.93,fract((wp.y+wp.x*.2)*6.));
+        vec3 c=inf.z>1.5?vec3(.95,.13,.08):vec3(.13,.55,.85);
+        o=vec4(c*(.8+rim*.7+line*.25),.46+rim*.3+.05*sin(TIME*4.));
         return;
       }
       float h=0.,gl=.12,glow=0.;
-      vec3 c=pow(surface(h,gl,glow),vec3(1.7))*1.15;
+      vec3 c=pow(surface(h,gl,glow),vec3(1.8));c=mix(vec3(dot(c,vec3(.3,.59,.11))),c,mat==9.||mat>=24.?.68:.82)*(mat==24.||mat==23.?.85:1.);
       float k=clamp(1.4-far*.045,0.,1.);
       N=bump(N,h,k);
-      float sh=lit();
+      float sh=lit();if(u[10].x>8.)sh=max(sh,.45);
       float d=max(dot(N,SUN),0.)*sh;
       float up=N.y*.5+.5;
       vec3 amb=mix(vec3(.24,.20,.15),vec3(.42,.50,.62),up);
       // Darker where a piece meets the floor below it.
-      if(mat<13.)amb*=mix(.62,1.,smoothstep(0.,.9,wp.y-u[11].y*0.-floor((wp.y-.75)/3.)*3.-.75))*.35+.65;
+      if(mat<19.)amb*=mix(.78,1.,smoothstep(0.,.8,lp.y));
+      if(inf.y>0.&&h1(floor(gl_FragCoord.xy))<inf.y*1.5)discard;
       vec3 H=normalize(SUN+V);
       float spec=pow(max(dot(N,H),0.),mix(8.,70.,gl))*gl*sh*2.2;
-      vec3 col=c*(amb+vec3(2.5,1.95,1.35)*d)+vec3(1.,.86,.66)*spec;
+      vec3 col=c*(amb+vec3(2.05,1.75,1.36)*d)+vec3(1.,.86,.66)*spec;
       col+=c*skyc(reflect(-V,N))*gl*.45;
       if(mat==20.||mat==23.)col+=c*vec3(.9,.8,.3)*pow(max(dot(-V,SUN),0.),3.)*sh*.8;
       col+=glow*vec3(2.4,.85,.2)*(.8+.2*sin(TIME*9.+wp.x*8.));
-      if(inf.z>4.5)col=mix(col,vec3(1.,.16,.07),.42+.14*sin(TIME*5.));
-      else if(inf.z>3.5)col=mix(col,vec3(.35,.72,1.),.20+.05*sin(TIME*5.));
       float f=1.-exp(-pow(far*.0060,1.6));
       vec3 dir=-V;dir.y=max(dir.y,.02);
       col=mix(col,skyc(normalize(dir)),f);
@@ -160,79 +160,103 @@ fn main_fs_surface() -> str {
     """
     in vec3 wp; in vec3 wn; in vec3 lp; in vec3 ln; in vec2 tuv; flat in vec4 inf; flat in float mat; in vec4 sp;
     out vec4 o;
+    float edge2(vec2 f,vec2 s){return min(min(f.x,s.x-f.x),min(f.y,s.y-f.y));}
     vec3 twig(vec2 v,inout float h){
-      float lash=abs(fract(v.y*.72+.2)-.5)*2.;
-      float x=v.x*7.+ns(vec2(v.x*2.3,v.y*1.4))*.9;
-      float s=abs(fract(x)-.5)*2.,id=floor(x);
-      if(s>.80&&lash<.88)discard;
-      h=(1.-s*s)*.035;
-      vec3 c=mix(vec3(.30,.20,.11),vec3(.52,.38,.21),h1(vec2(id,3.)));
-      c*=.65+.6*ns(vec2(v.x*60.,v.y*6.));
-      if(lash>.88){h=.05;c=vec3(.50,.42,.27)*(.7+.5*ns(v*vec2(12.,50.)));}
-      return c;}
-    vec3 wood(vec2 v,inout float h){
-      float x=v.x/.27,id=floor(x),f=fract(x);
-      float cut=fract(v.y/1.5+h1(vec2(id,1.)));
-      float edge=min(min(f,1.-f)*.27,min(cut,1.-cut)*1.5);
-      float g=ns(vec2(v.x*48.,v.y*2.6+id*9.))*.6+ns(vec2(v.x*120.,v.y*6.))*.4;
-      h=smoothstep(0.,.014,edge)*(.022+g*.004);
-      vec3 c=mix(vec3(.27,.17,.09),vec3(.46,.31,.18),h1(vec2(id,floor(v.y/1.5+h1(vec2(id,1.)))+5.)));
-      return c*(.6+.65*g)*(.45+.55*smoothstep(0.,.018,edge));}
-    vec3 stone(vec2 v,inout float h,float soft){
-      float r=v.y/.375,row=floor(r);
-      float wv=.62+.35*h1(vec2(row,2.));
-      float x=v.x/wv+h1(vec2(row,8.))*3.,id=floor(x);
-      vec2 f=vec2(fract(x)*wv,fract(r)*.375);
-      float wob=(ns(v*9.)-.5)*.03;
-      float edge=min(min(f.x,wv-f.x),min(f.y,.375-f.y))+wob;
-      float n=fbm(v*5.+id*3.);
-      float k=smoothstep(.008,.045,edge);
-      h=k*(.045+n*.018);
-      vec3 c=mix(vec3(.33,.31,.28),vec3(.53,.50,.45),h1(vec2(id,row)))*(.62+.7*n);
-      if(soft>.5){c=mix(vec3(.52,.48,.41)*(.7+.5*n),c,.35);h*=.35;}
-      return mix(vec3(.17,.15,.13),c,k*.9+.1);}
-    vec3 metal(vec2 v,inout float h,inout float gl,float soft){
-      vec2 s=vec2(1.,1.5),i=floor(v/s),f=fract(v/s)*s;
-      float e=min(min(f.x,s.x-f.x),min(f.y,s.y-f.y));
-      float rg=sin(v.x*6.28318/.125);
-      h=rg*.010*(1.-soft)+smoothstep(0.,.012,e)*.012;
-      float r=smoothstep(.46,.74,fbm(v*2.3+i*5.)+.18*ns(v*22.)+.10*smoothstep(.10,0.,e));
-      vec3 c=mix(vec3(.36,.37,.36),vec3(.47,.44,.38),h1(i+4.))*(.8+.25*ns(v*vec2(60.,5.)));
-      c=mix(c,mix(vec3(.27,.14,.08),vec3(.40,.23,.13),ns(v*17.)),r*.78);
-      gl=.42*(1.-r);
-      if(soft>.5){float b=min(abs(f.x-.5),abs(f.y-.75));if(b<.05){c=vec3(.29,.20,.12)*(.7+.5*ns(v*vec2(9.,40.)));h=.04;gl=.05;}}
-      return c*(.55+.45*smoothstep(0.,.02,e));}
-    vec3 hqm(vec2 v,inout float h,inout float gl){
-      vec2 s=vec2(1.5,1.),i=floor(v/s),f=fract(v/s)*s;
-      float e=min(min(f.x,s.x-f.x),min(f.y,s.y-f.y));
-      vec2 q=abs(f-s*.5);float riv=length(q-(s*.5-.09));
-      h=smoothstep(0.,.03,e)*.03+smoothstep(.028,.016,riv)*.014;
-      gl=.72;
-      vec3 c=mix(vec3(.17,.20,.23),vec3(.25,.28,.31),h1(i+2.))*(.82+.3*ns(v*vec2(70.,3.)));
-      return c*(.4+.6*smoothstep(0.,.03,e));}
+      float x=v.x*13.+ns(vec2(v.x*3.,v.y*1.1))*1.6,s=abs(fract(x)-.5)*2.,id=floor(x);
+      if(s>.86&&ns(vec2(id*3.1,v.y*3.))>.50)discard;
+      h=(1.-s*s)*.03;
+      return mix(vec3(.23,.17,.11),vec3(.44,.34,.22),h1(vec2(id,3.)))*(.55+.7*ns(vec2(v.x*70.,v.y*5.)))*(1.05-.5*s*s);}
+    vec3 bark(vec2 v,inout float h){float n=ns(v*vec2(42.,9.)),k=ns(v.yx*vec2(42.,9.));h=(n+k)*.006;return mix(vec3(.24,.18,.12),vec3(.47,.37,.25),(n+k)*.5);}
+    vec3 straw(vec2 v,inout float h){
+      vec2 i=floor(v/.6);float t=h1(i)*3.,n=ns(mat2(cos(t),-sin(t),sin(t),cos(t))*v*vec2(75.,5.)),m=ns(v*vec2(6.,60.));
+      h=n*.012;return mix(vec3(.40,.31,.17),vec3(.72,.60,.36),n*.6+m*.4)*(.75+.35*ns(v*3.));}
+    vec3 logs(vec2 v,inout float h){
+      float r=v.y/.25+ns(vec2(v.x*.7,1.))*.10,id=floor(r),f=abs(fract(r)-.5)*2.;
+      h=sqrt(max(0.,1.-f*f))*.09;
+      float g=ns(vec2(v.x*3.,v.y*60.+id*9.));
+      return mix(vec3(.20,.13,.08),vec3(.36,.25,.16),h1(vec2(id,2.))*.5+g*.5)*(.35+.75*(1.-f*f*f));}
+    vec3 planks(vec2 v,inout float h,float w){
+      float x=v.x/w,id=floor(x),f=fract(x),cut=fract(v.y/3.+h1(vec2(id,1.))),e=min(min(f,1.-f)*w,min(cut,1.-cut)*3.);
+      float g=ns(vec2(v.x*48.,v.y*2.6+id*9.))*.6+ns(vec2(v.x*130.,v.y*6.))*.4;
+      h=smoothstep(0.,.012,e)*(.016+g*.004);
+      return vec3(.72+.36*h1(vec2(id,floor(v.y/3.+h1(vec2(id,1.)))+5.)))*(.6+.6*g)*(.4+.6*smoothstep(0.,.014,e));}
+    vec3 stone(vec2 v,inout float h){
+      // Rough blocks of mixed sizes, set in pale mortar.
+      float r=v.y/.36+ns(vec2(v.x*.8,3.))*.25,row=floor(r),wv=.42+.42*h1(vec2(row,2.));
+      float x=v.x/wv+h1(vec2(row,8.))*3.+ns(v*2.)*.12,id=floor(x);
+      vec2 f=vec2(fract(x)*wv,fract(r)*.36);
+      if(h1(vec2(id,row+40.))>.66){f.y=mod(f.y,.18);id+=floor(fract(r)*2.)*17.;wv=wv;f.y*=1.;}
+      float top=h1(vec2(floor(x),row+40.))>.66?.18:.36;
+      float e=min(min(f.x,wv-f.x),min(f.y,top-f.y))+(ns(v*11.)-.5)*.035,n=fbm(v*6.+id*3.),k=smoothstep(.006,.035,e);
+      h=k*(.05+n*.03);
+      vec3 c=mix(vec3(.31,.31,.31),vec3(.52,.51,.48),h1(vec2(id,row)))*(.6+.75*n);
+      return mix(vec3(.60,.57,.50)*(.7+.4*n),c,k);}
+    vec3 smooth_stone(vec2 v,inout float h){float n=fbm(v*2.6);h=n*.02;return vec3(.35,.35,.34)*(.65+.6*n)*(.93+.12*ns(v*40.));}
+    vec3 slabs(vec2 v,inout float h){
+      vec2 q=v+.5,i=floor(q),f=fract(q);float e=edge2(f,vec2(1.))+(ns(v*12.)-.5)*.02,n=fbm(v*4.+i*5.),k=smoothstep(.006,.03,e);
+      h=k*.03+n*.012;return mix(vec3(.18,.17,.16),mix(vec3(.40,.40,.39),vec3(.54,.53,.50),h1(i+3.))*(.62+.65*n),k);}
+    vec3 sheet(vec2 v,inout float h,inout float gl){
+      // Corrugated panels: red-brown rust, with old yellow paint on some.
+      vec2 s=vec2(1.,1.5),i=floor(v/s),f=fract(v/s)*s;float e=edge2(f,s),rg=sin(v.x*6.28318/.115);
+      h=rg*.013+smoothstep(0.,.012,e)*.014;
+      float n=fbm(v*2.4+i*5.),r=smoothstep(.40,.62,n+.12*ns(v*24.));
+      vec3 c=mix(vec3(.46,.30,.22),vec3(.40,.38,.36),step(.55,h1(i+1.)));
+      if(h1(i+7.)>.80)c=vec3(.62,.49,.17);
+      c=mix(c,mix(vec3(.30,.15,.09),vec3(.46,.24,.14),ns(v*15.)),r*.85)*(.78+.3*ns(v*vec2(50.,3.)));
+      gl=.28*(1.-r);return c*(.5+.5*smoothstep(0.,.02,e))*(.86+.14*rg);}
+    vec3 ply(vec2 v,inout float h){
+      vec2 s=vec2(1.5,3.);float e=edge2(fract((v+vec2(0.,.0))/s)*s,s),g=ns(v*vec2(34.,2.2)+ns(v*2.)*3.);
+      h=smoothstep(0.,.01,e)*.01;return mix(vec3(.44,.33,.21),vec3(.62,.49,.33),g)*(.8+.3*ns(v*3.))*(.5+.5*smoothstep(0.,.014,e));}
+    vec3 steel(vec2 v,inout float h,inout float gl){float n=fbm(v*5.);h=n*.006;gl=.30;return mix(vec3(.17,.17,.18),vec3(.31,.21,.15),smoothstep(.45,.75,n))*(.8+.3*ns(v*30.));}
+    vec3 grate(vec2 v,inout float h,inout float gl){
+      vec2 s=vec2(1.5),i=floor(v/s),f=fract(v/s)*s;float e=edge2(f,s),d=length(fract(v/.10)-.5),n=fbm(v*3.+i*4.),k=smoothstep(.05,.09,e);
+      float hole=smoothstep(.30,.24,d)*k;h=-hole*.012+smoothstep(0.,.012,e)*.012;gl=.22;
+      return mix(mix(vec3(.38,.33,.30),vec3(.40,.22,.13),smoothstep(.38,.62,n)),vec3(.07,.06,.05),hole*.9)*(.8+.3*ns(v*20.))*(.45+.55*smoothstep(0.,.015,e));}
+    vec3 plate(vec2 v,inout float h,inout float gl){
+      vec2 s=vec2(1.5,1.),i=floor(v/s),f=fract(v/s)*s;float e=edge2(f,s);vec2 q=abs(f-s*.5);
+      float riv=min(length(q-(s*.5-.10)),length(vec2(q.x,q.y-(s.y*.5-.10)))),n=fbm(v*4.+i*3.);
+      h=smoothstep(.055,.07,e)*.02+smoothstep(.030,.018,riv)*.016;gl=.50;
+      vec3 c=mix(vec3(.13,.135,.145),vec3(.21,.21,.215),h1(i+2.))*(.75+.45*n);
+      c=mix(vec3(.30,.18,.11)*(.7+.6*n),c,smoothstep(.055,.07,e));return c*(.4+.6*smoothstep(0.,.02,e));}
+    vec3 concrete(vec2 v,inout float h){
+      vec2 s=vec2(1.5);float e=edge2(fract(v/s)*s,s),n=fbm(v*3.),k=ns(v*36.);h=n*.012+smoothstep(0.,.012,e)*.012;
+      return mix(vec3(.38,.37,.35),vec3(.58,.56,.52),n)*(.82+.25*k)*(.5+.5*smoothstep(0.,.016,e))*mix(vec3(1.),vec3(.85,.62,.45),smoothstep(.55,.75,fbm(v*1.7+4.))*.6);}
+    vec3 tiles(vec2 v,inout float h,vec3 a,vec3 b,vec2 s){
+      float row=floor(v.y/s.y);vec2 q=vec2(v.x/s.x+h1(vec2(row,3.)),v.y/s.y);vec2 i=vec2(floor(q.x),row),f=fract(q);
+      float e=min(min(f.x,1.-f.x)*s.x,f.y*s.y);h=(1.-f.y)*.03+smoothstep(0.,.01,e)*.01;
+      return mix(a,b,h1(i))*(.65+.5*ns(v*vec2(40.,9.)))*(.45+.55*smoothstep(0.,.02,e))*(1.12-.35*f.y);}
+    vec3 thatch(vec2 v,inout float h){float n=ns(v*vec2(60.,4.)),r=fract(v.y/.5+ns(vec2(v.x*4.,1.))*.25);h=n*.015+(1.-r)*.03;return mix(vec3(.45,.37,.23),vec3(.76,.67,.47),n)*(1.1-.4*r);}
     vec3 grassy(vec2 v,inout float h){
       float n=fbm(v*.10),m=fbm(v*.9),d=smoothstep(.50,.66,fbm(v*.17+9.)+.12*ns(v*2.));
-      float yard=smoothstep(17.,5.,length(v-vec2(1.5,-1.)))*.55;
       vec3 g=mix(vec3(.17,.20,.07),vec3(.33,.31,.13),n*1.1)*(.65+.7*m);
       vec3 e=mix(vec3(.30,.23,.15),vec3(.42,.34,.23),m)*(.75+.4*ns(v*7.));
       h=fbm(v*3.)*.10;
-      return mix(g,e,clamp(d*.75+yard*ns(v*.8+2.)*1.4,0.,1.));}
+      return mix(g,e,clamp(d*.55,0.,1.));}
     vec3 surface(inout float h,inout float gl,inout float glow){
-      vec2 v=tuv;float soft=(u[10].y>0.&&ln.z<-.5)?1.:0.;
-      if(mat==0.){
-        if(inf.x<.5)return twig(v,h);
-        if(inf.x<1.5)return wood(v,h)*(1.+soft*.18);
-        if(inf.x<2.5)return abs(ln.y)>.7?stone(v*.45+7.,h,0.)*.95:stone(v+vec2(0.,3.),h,soft);
-        if(inf.x<3.5)return metal(v,h,gl,soft);
-        return hqm(v,h,gl);}
-      if(mat==5.){vec3 c=metal(v*1.3+.4,h,gl,0.);return c*vec3(.88,.92,.95);}
-      if(mat==6.){float n=ns(v*vec2(3.,60.));gl=.35;h=n*.004;return mix(vec3(.36,.37,.36),vec3(.44,.25,.14),smoothstep(.5,.8,fbm(v*2.))*.6)*(.75+.35*n);}
-      if(mat==7.)return hqm(v*1.7+.3,h,gl)*1.15;
-      if(mat==8.)return wood(v.yx*1.25,h)*1.12;
-      if(mat==9.){gl=.5;return vec3(.13,.13,.13)*(.7+.5*ns(v*30.));}
-      if(mat==10.){h=ns(v*60.)*.004+sin(v.y*14.)*.01;return mix(vec3(.36,.12,.09),vec3(.44,.38,.28),step(.5,lp.z))*(.75+.35*ns(v*40.));}
-      if(mat==11.){float n=fbm(v*7.);h=n*.03;return mix(vec3(.26,.21,.17),vec3(.45,.35,.26),n);}
-      if(mat==12.){glow=1.;return vec3(.5,.2,.05);}
+      vec2 v=tuv;gl=.06;
+      if(mat==0.)return twig(v,h);
+      if(mat==1.)return bark(v,h);
+      if(mat==2.)return straw(v,h);
+      if(mat==3.)return logs(v,h);
+      if(mat==4.)return planks(v.yx,h,.21)*vec3(.27,.19,.13);
+      if(mat==5.)return planks(v,h,.25)*vec3(.62,.47,.31);
+      if(mat==6.)return stone(v,h);
+      if(mat==7.)return smooth_stone(v,h);
+      if(mat==8.)return slabs(v,h);
+      if(mat==9.)return sheet(v,h,gl);
+      if(mat==10.)return ply(v,h);
+      if(mat==11.)return steel(v,h,gl);
+      if(mat==12.)return grate(v,h,gl);
+      if(mat==13.)return plate(v,h,gl);
+      if(mat==14.)return concrete(v,h);
+      if(mat==15.)return thatch(v,h);
+      if(mat==16.){vec3 c=tiles(v,h,vec3(.27,.20,.13),vec3(.42,.32,.21),vec2(.22,.27));return mix(c,vec3(.24,.29,.12),smoothstep(.52,.72,fbm(v*2.))*.6);}
+      if(mat==17.)return tiles(v,h,vec3(.13,.135,.15),vec3(.24,.24,.26),vec2(.30,.25));
+      if(mat==18.){float f=fract(v.x/.5)*.5,e=min(f,.5-f);h=smoothstep(0.,.03,e)*.03;gl=.45;return vec3(.17,.17,.18)*(.7+.5*fbm(v*4.))*(.4+.6*smoothstep(0.,.03,e));}
+      if(mat==19.){vec2 q=abs(fract(lp.xz*14.)-.5);float l=smoothstep(.44,.48,max(q.x,q.y));return mix(vec3(.12,.27,.50),vec3(.42,.58,.78),l*.55)*(.9+.15*ns(lp.xz*50.));}
+      if(mat==25.){float n=ns(lp.xy*vec2(20.,130.)+lp.z*40.);h=n*.002;return mix(vec3(.42,.30,.19),vec3(.62,.47,.31),n);}
+      if(mat==26.)return vec3(.30,.18,.11)*(.75+.5*ns(lp.xy*vec2(150.,20.)));
+      if(mat==27.)return vec3(.24,.38,.60)*(.85+.2*ns(lp.xz*60.));
       if(mat==20.){float n=ns(lp.xz*5.+lp.y*7.);h=n*.12;return mix(vec3(.055,.10,.05),vec3(.15,.20,.08),n)*(.8+.4*h1(vec2(inf.w,1.)));}
       if(mat==21.)return vec3(.20,.14,.09)*(.6+.7*ns(v*vec2(14.,2.)));
       if(mat==22.){float n=fbm(lp.xz*3.+lp.y*2.);h=n*.12;return mix(vec3(.24,.23,.20),vec3(.45,.42,.37),n);}
