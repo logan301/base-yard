@@ -1,0 +1,263 @@
+/// The browser side of the yard, and the numbers sent across to it.
+namespace yard
+
+/// Everything the browser does for us. The other half is docs/loader.js.
+pub extern service Host {
+    fn log(s: [u8]) = "h_log"
+    fn prog(id: u32, vs: [u8], fs: [u8]) = "h_prog"
+    fn mesh(id: u32, v: [f32]) = "h_mesh"
+    fn inst(slot: u32, v: [f32]) = "h_inst"
+    fn pass(target: u32) = "h_pass"
+    fn paint(prog: u32, u: [f32]) = "h_use"
+    fn state(bits: u32) = "h_state"
+    fn draw(mesh: u32, slot: u32) = "h_draw"
+    fn sky() = "h_sky"
+    fn html(id: [u8], s: [u8]) = "h_html"
+    fn mark(id: [u8], class: [u8], on: u32) = "h_class"
+    fn save(key: [u8], val: [u8]) = "h_save"
+    fn lock(on: u32) = "h_lock"
+    fn sound(id: u32, pcm: [f32]) = "h_sound"
+    fn play(id: u32, vol: f32, rate: f32) = "h_play"
+    fn share(code: [u8]) = "h_share"
+}
+
+pub const GL_BLEND: u32 = 1
+pub const GL_WRITE: u32 = 2
+pub const GL_CULL: u32 = 4
+pub const GL_NUDGE: u32 = 8
+
+pub const P_SHADOW: u32 = 0
+pub const P_MAIN: u32 = 1
+pub const P_SKY: u32 = 2
+
+@derive(Copy)
+pub struct M4 { pub m: [f32; 16] }
+
+pub fn M4.mul(a: M4, b: M4) -> M4 {
+    let r = M4 { m: [0.0; 16] }
+    for c in 0u64..4 {
+        for i in 0u64..4 {
+            let s: f32 = 0.0
+            for k in 0u64..4 { s += a.m[k * 4 + i] * b.m[c * 4 + k] }
+            r.m[c * 4 + i] = s
+        }
+    }
+    r
+}
+
+/// Looks from `eye` along `f`; `r` and `t` are right and up.
+pub fn view_of(eye: V3, r: V3, t: V3, f: V3) -> M4 {
+    M4 { m: [
+        r.x, t.x, -f.x, 0.0,
+        r.y, t.y, -f.y, 0.0,
+        r.z, t.z, -f.z, 0.0,
+        -r.dot(eye), -t.dot(eye), f.dot(eye), 1.0,
+    ] }
+}
+
+/// `shift` slides the picture sideways, to leave room for a menu.
+pub fn lens(fov: f32, aspect: f32, zn: f32, zf: f32, shift: f32) -> M4 {
+    let k = 1.0 / std.f32.tan(fov * 0.5)
+    M4 { m: [
+        k / aspect, 0.0, 0.0, 0.0,
+        0.0, k, 0.0, 0.0,
+        -shift, 0.0, (zf + zn) / (zn - zf), -1.0,
+        0.0, 0.0, 2.0 * zf * zn / (zn - zf), 0.0,
+    ] }
+}
+
+pub fn flat_lens(half: f32, depth: f32) -> M4 {
+    M4 { m: [
+        1.0 / half, 0.0, 0.0, 0.0,
+        0.0, 1.0 / half, 0.0, 0.0,
+        0.0, 0.0, -2.0 / depth, 0.0,
+        0.0, 0.0, -1.0, 1.0,
+    ] }
+}
+
+fn push3(mut o: Vec<f32>, v: V3) {
+    o.push(v.x)
+    o.push(v.y)
+    o.push(v.z)
+}
+
+fn push_vertex(mut o: Vec<f32>, p: V3, n: V3, mat: f32) {
+    push3(mut o, p)
+    push3(mut o, n)
+    if std.f32.abs(n.y) > 0.75 {
+        o.push(p.x)
+        o.push(p.z)
+    } else {
+        let t = v3(n.z, 0.0, -n.x).norm()
+        o.push(p.dot(t))
+        o.push(p.y)
+    }
+    o.push(mat)
+}
+
+fn push_face(mut o: Vec<f32>, f: Face) {
+    let n = f.normal()
+    push_vertex(mut o, f.a, n, f.mat)
+    push_vertex(mut o, f.b, n, f.mat)
+    push_vertex(mut o, f.c, n, f.mat)
+    if f.tri { return }
+    push_vertex(mut o, f.a, n, f.mat)
+    push_vertex(mut o, f.c, n, f.mat)
+    push_vertex(mut o, f.d, n, f.mat)
+}
+
+pub fn Shapes.mesh(s: Shapes, k: u32) -> Vec<f32> {
+    let fs: Vec<Face> = []
+    for i in s.from(k)..s.to(k) { part_faces(s.parts[i], mut fs) }
+    let o: Vec<f32> = []
+    for f in fs { push_face(mut o, f) }
+    o
+}
+
+/// A small repeatable random number in 0..1.
+pub fn dice(seed: u32) -> f32 {
+    let x = seed.to_f32()
+    let v = std.f32.sin(x * 12.9898 + 4.1) * 43758.547
+    v - std.f32.floor(v)
+}
+
+fn cone(mut o: Vec<f32>, y0: f32, y1: f32, r: f32, seg: u32, mat: f32, seed: u32) {
+    for i in 0..seg {
+        let a = i.to_f32() * 2.0 * PI / seg.to_f32()
+        let b = (i + 1).to_f32() * 2.0 * PI / seg.to_f32()
+        let ra = r * (0.82 + 0.36 * dice(seed + i))
+        let rb = r * (0.82 + 0.36 * dice(seed + (i + 1) % seg))
+        let p = heading(a).mul(ra).add(v3(0.0, y0, 0.0))
+        let q = heading(b).mul(rb).add(v3(0.0, y0, 0.0))
+        push_face(mut o, Face { a: p, b: q, c: v3(0.0, y1, 0.0), d: q, tri: true, mat: mat })
+    }
+}
+
+pub fn tree_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    cone(mut o, 0.0, 7.0, 0.26, 6, M_BARK, 90)
+    for i in 0u32..5 {
+        let f = i.to_f32()
+        cone(mut o, 1.5 + f * 1.25, 3.7 + f * 1.35, 1.9 - f * 0.32, 9, M_LEAF, 10 * i + 1)
+    }
+    o
+}
+
+pub fn rock_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    let rows: [f32; 4] = [0.0, 0.45, 0.85, 1.0]
+    let wide: [f32; 4] = [1.0, 0.95, 0.55, 0.05]
+    for j in 0u32..3 {
+        for i in 0u32..7 {
+            let c: Vec<V3> = []
+            for k in 0u32..4 {
+                let ii = (i + (if k == 1 || k == 2 { 1 } else { 0 })) % 7
+                let jj = j + (if k > 1 { 1 } else { 0 })
+                let r = wide[jj.to_u64()] * (0.8 + 0.4 * dice(ii * 7 + jj * 31 + 5))
+                let p = heading(ii.to_f32() * 2.0 * PI / 7.0).mul(r)
+                c.push(v3(p.x, rows[jj.to_u64()] - 0.15, p.z))
+            }
+            push_face(mut o, Face { a: c[0], b: c[1], c: c[2], d: c[3], tri: false, mat: M_ROCK })
+        }
+    }
+    o
+}
+
+pub fn grass_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    for i in 0u32..5 {
+        let a = i.to_f32() * 2.4
+        let at = heading(a).mul(0.05 + 0.05 * i.to_f32())
+        let w = heading(a + 1.1).mul(0.022)
+        let tip = at.add(heading(a + 0.4).mul(0.10)).add(v3(0.0, 0.24 + 0.16 * dice(i + 3), 0.0))
+        // Lit from above on both sides, so blades never go black.
+        for p in [at.sub(w), at.add(w), tip, at.add(w), at.sub(w), tip] { push_vertex(mut o, p, v3(0.0, 1.0, 0.0), M_GRASS) }
+    }
+    o
+}
+
+pub fn land_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    let rings: [f32; 15] = [0.0, 14.0, 28.0, 42.0, 52.0, 62.0, 72.0, 84.0, 96.0, 110.0, 126.0, 145.0, 170.0, 210.0, 300.0]
+    let seg: u32 = 72
+    for j in 0u64..14 {
+        for i in 0..seg {
+            let a0 = i.to_f32() * 2.0 * PI / seg.to_f32()
+            let a1 = (i + 1).to_f32() * 2.0 * PI / seg.to_f32()
+            let q0 = land_point(a0, rings[j])
+            let q1 = land_point(a0, rings[j + 1])
+            let q2 = land_point(a1, rings[j + 1])
+            let q3 = land_point(a1, rings[j])
+            for p in [q0, q1, q2, q0, q2, q3] { push_vertex(mut o, p, land_normal(p), M_LAND) }
+        }
+    }
+    o
+}
+
+fn land_point(a: f32, r: f32) -> V3 {
+    let p = heading(a).mul(r)
+    v3(p.x, land(p.x, p.z), p.z)
+}
+
+fn land_normal(p: V3) -> V3 {
+    let e: f32 = 1.5
+    v3(land(p.x - e, p.z) - land(p.x + e, p.z), 2.0 * e, land(p.x, p.z - e) - land(p.x, p.z + e)).norm()
+}
+
+pub fn push_inst(mut o: Vec<f32>, p: V3, yaw: f32, a: f32, b: f32, c: f32, d: f32) {
+    push3(mut o, p)
+    o.push(yaw)
+    o.push(a)
+    o.push(b)
+    o.push(c)
+    o.push(d)
+}
+
+/// Trees and rocks stand clear of the building area.
+pub fn scatter(count: u32, near_r: f32, far_r: f32, seed: u32, lo: f32, hi: f32) -> Vec<f32> {
+    let o: Vec<f32> = []
+    for i in 0..count {
+        let a = dice(seed + i * 3) * 2.0 * PI
+        let r = near_r + (far_r - near_r) * std.f32.sqrt(dice(seed + i * 3 + 1))
+        let p = land_point(a, r)
+        let k = lo + (hi - lo) * dice(seed + i * 3 + 2)
+        push_inst(mut o, v3(p.x, p.y - 0.05, p.z), a * 7.0, k, 0.0, 0.0, i.to_f32())
+    }
+    o
+}
+
+/// Placing, upgrading, refusing, finishing and falling, made from noise and sine waves.
+pub fn sound_of(id: u32) -> Vec<f32> {
+    let rate: f32 = 22050.0
+    let secs: f32 = match id { 0 => 0.16, 1 => 0.34, 2 => 0.14, 3 => 0.9, _ => 0.7 }
+    let n = (secs * rate).to_u32()
+    let o: Vec<f32> = []
+    let low: f32 = 0.0
+    for i in 0..n {
+        let t = i.to_f32() / rate
+        let noise = dice(i + id * 7919) * 2.0 - 1.0
+        let x: f32 = match id {
+            0 => {
+                low += (noise - low) * 0.22
+                low * 1.5 * std.f32.exp(-t * 34.0) + std.f32.sin(2.0 * PI * (150.0 - 320.0 * t) * t) * 0.5 * std.f32.exp(-t * 26.0)
+            }
+            1 => {
+                let hit = if t > 0.15 { t - 0.15 } else { t }
+                low += (noise - low) * 0.5
+                low * 0.8 * std.f32.exp(-hit * 60.0) + (std.f32.sin(2.0 * PI * 820.0 * hit) * 0.25 + std.f32.sin(2.0 * PI * 215.0 * hit) * 0.5) * std.f32.exp(-hit * 32.0)
+            }
+            2 => (if std.f32.sin(2.0 * PI * 130.0 * t) > 0.0 { 0.16 } else { -0.16 }) * std.f32.exp(-t * 14.0),
+            3 => {
+                let a = std.f32.sin(2.0 * PI * 523.25 * t) * std.f32.exp(-t * 4.0)
+                let b = if t > 0.13 { std.f32.sin(2.0 * PI * 783.99 * t) * std.f32.exp(-(t - 0.13) * 3.5) } else { 0.0 }
+                (a + b) * 0.28
+            }
+            _ => {
+                low += (noise - low) * 0.09
+                low * 3.0 * std.f32.exp(-t * 6.0)
+            }
+        }
+        o.push(clampf(x, -1.0, 1.0))
+    }
+    o
+}

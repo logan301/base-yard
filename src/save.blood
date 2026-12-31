@@ -1,0 +1,48 @@
+/// Bases as short text codes, for autosave and share links.
+namespace yard
+
+pub const MAX_PIECES: u64 = 1500
+const REC: u64 = 10
+
+fn put16(mut o: Vec<u8>, x: f32) {
+    o.push_u16_le((clampf(std.f32.round(x * 512.0), -32000.0, 32000.0) + 32768.0).to_u32().to_u16())
+}
+
+pub fn encode_base(ps: Vec<Piece>) -> str {
+    let o: Vec<u8> = [1]
+    for p in ps {
+        o.push(p.kind.to_u8())
+        o.push(p.grade.to_u8())
+        put16(mut o, p.p.x)
+        put16(mut o, p.p.y)
+        put16(mut o, p.p.z)
+        let turns = p.yaw / (2.0 * PI)
+        let part = turns - std.f32.floor(turns)
+        o.push_u16_le((clampf(part, 0.0, 0.99999) * 65535.0).to_u32().to_u16())
+    }
+    std.enc.base64_str(o, .UrlNoPad)
+}
+
+fn get16(b: Vec<u8>, at: u64) -> f32 {
+    ((b[at].to_u32() + b[at + 1].to_u32() * 256).to_f32() - 32768.0) / 512.0
+}
+
+/// Reads a code back. Anything that is not a sane base gives `.None`.
+pub fn decode_base(code: str) -> Option<Vec<Piece>> {
+    if code.len() > MAX_PIECES * 16 { return .None }
+    let .Ok(b) = try std.enc.base64_decode_vec(std.bytes.of_str(code), .UrlNoPad) else { return .None }
+    if b.len() < 1 || b[0] != 1 || (b.len() - 1) % REC != 0 { return .None }
+    let n = (b.len() - 1) / REC
+    if n > MAX_PIECES { return .None }
+    let ps: Vec<Piece> = []
+    for i in 0..n {
+        let at = 1 + i * REC
+        let kind = b[at].to_u32()
+        let grade = b[at + 1].to_u32()
+        if kind >= KINDS || grade > G_HQM || (!is_block(kind) && grade != 0) { return .None }
+        let p = v3(get16(b, at + 2), get16(b, at + 4), get16(b, at + 6))
+        let turn = (b[at + 8].to_u32() + b[at + 9].to_u32() * 256).to_f32() / 65535.0
+        ps.push(piece(kind, grade, p, turn * 2.0 * PI))
+    }
+    .Some(ps)
+}

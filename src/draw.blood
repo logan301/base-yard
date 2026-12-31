@@ -1,0 +1,169 @@
+/// Turning the game into draw calls.
+namespace yard
+
+const SLOT_GHOST: u32 = 40
+const SHADOW_HALF: f32 = 26.0
+
+pub fn boot_gpu(s: Shapes) needs { Host } {
+    Host.prog(P_SHADOW, std.bytes.of_str(shadow_vs()), std.bytes.of_str(shadow_fs()))
+    Host.prog(P_MAIN, std.bytes.of_str(main_vs()), std.bytes.of_str(main_fs()))
+    Host.prog(P_SKY, std.bytes.of_str(sky_vs()), std.bytes.of_str(sky_fs()))
+    for k in 0..KINDS { Host.mesh(k, s.mesh(k)) }
+    Host.mesh(K_TREE, tree_mesh())
+    Host.mesh(K_ROCK, rock_mesh())
+    Host.mesh(K_GRASS, grass_mesh())
+    Host.mesh(K_LAND, land_mesh())
+    Host.inst(K_TREE, scatter(230, 40.0, 150.0, 11, 0.8, 1.9))
+    Host.inst(K_ROCK, scatter(46, 24.0, 95.0, 901, 0.35, 1.7))
+    Host.inst(K_GRASS, scatter(5200, 0.0, 52.0, 3001, 0.7, 1.5))
+    let one: Vec<f32> = []
+    push_inst(mut one, v3(0.0, 0.0, 0.0), 0.0, 0.0, 0.0, 0.0, 0.0)
+    Host.inst(K_LAND, one)
+}
+
+pub fn boot_sound() needs { Host } {
+    for i in 0u32..5 { Host.sound(i, sound_of(i)) }
+}
+
+fn hinge(k: u32) -> f32 {
+    match k { 17 | 18 | 19 => 1.0, 20 => 2.0, 21 => 3.0, _ => 0.0 }
+}
+
+struct Eye { at: V3, r: V3, t: V3, f: V3, fov: f32, shift: f32 }
+
+fn Game.camera(g: Game, aspect: f32) -> Eye {
+    let at = g.me.eye_at()
+    let f = g.me.dir()
+    let fov = rad(g.fov)
+    let shift: f32 = 0.0
+    if g.mode == MODE_HOME {
+        let a = g.time * 0.07 + 0.6
+        let wide = aspect > 1.15
+        let far: f32 = if wide { 19.0 } else { 24.0 }
+        let mid = v3(1.5, if wide { 3.0 } else { -1.5 }, -1.2)
+        at = mid.add(heading(a).mul(far)).add(v3(0.0, if wide { 4.6 } else { 9.5 }, 0.0))
+        f = mid.sub(at).norm()
+        fov = rad(46.0)
+        shift = if wide { 0.42 } else { 0.0 }
+    }
+    let r = f.cross(v3(0.0, 1.0, 0.0)).norm()
+    Eye { at: at, r: r, t: r.cross(f), f: f, fov: fov, shift: shift }
+}
+
+fn put4(mut u: Vec<f32>, a: f32, b: f32, c: f32, d: f32) {
+    u.push(a)
+    u.push(b)
+    u.push(c)
+    u.push(d)
+}
+
+/// The `u` array: 0-3 camera, 4-7 shadow, 8 eye and time, 9 sun, 10 hinge/soft/ghost,
+/// 11 shadow texel, 12-14 the view's right, up and forward for the sky.
+fn Game.uniforms(g: Game, e: Eye, aspect: f32) -> Vec<f32> {
+    let u: Vec<f32> = []
+    let cam = lens(e.fov, aspect, 0.06, 420.0, e.shift).mul(view_of(e.at, e.r, e.t, e.f))
+    for x in cam.m { u.push(x) }
+    let sun = v3(0.52, 0.60, 0.42).norm()
+    let focus = if g.mode == MODE_HOME { v3(1.5, 0.0, -1.5) } else { g.me.p.add(heading(g.me.yaw).mul(8.0)) }
+    let sr = v3(0.0, 1.0, 0.0).cross(sun).norm()
+    let st = sun.cross(sr)
+    // Move in whole texels so shadow edges don't crawl.
+    let texel = SHADOW_HALF * 2.0 / 2048.0
+    let fx = std.f32.floor(focus.dot(sr) / texel) * texel
+    let fy = std.f32.floor(focus.dot(st) / texel) * texel
+    let seat = sr.mul(fx).add(st.mul(fy)).add(sun.mul(focus.dot(sun) + 60.0))
+    let shade = flat_lens(SHADOW_HALF, 120.0).mul(view_of(seat, sr, st, sun.mul(-1.0)))
+    for x in shade.m { u.push(x) }
+    put4(mut u, e.at.x, e.at.y, e.at.z, g.time)
+    put4(mut u, sun.x, sun.y, sun.z, 0.0)
+    put4(mut u, 0.0, 0.0, 0.0, 0.0)
+    put4(mut u, 1.0 / 2048.0, 0.0, 0.0, 0.0)
+    let k = std.f32.tan(e.fov * 0.5)
+    put4(mut u, e.r.x * k * aspect, e.r.y * k * aspect, e.r.z * k * aspect, 0.0)
+    put4(mut u, e.t.x * k, e.t.y * k, e.t.z * k, 0.0)
+    put4(mut u, e.f.x, e.f.y, e.f.z, e.shift)
+    while u.len() < 80 { u.push(0.0) }
+    u
+}
+
+fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
+    let aspect = fmax(w, 1.0) / fmax(h, 1.0)
+    let e = g.camera(aspect)
+    let u = g.uniforms(e, aspect)
+    let counts = Vec.filled<u32>(KINDS.to_u64(), 0)
+    for k in 0..KINDS {
+        let o: Vec<f32> = []
+        for i in 0..g.world.ps.len() {
+            let p = g.world.ps[i]
+            if p.kind != k { continue }
+            let tint = p.tint
+            if tint == 0.0 && g.slot == 1 && g.playing() && g.hover.ok && g.hover.idx == i && g.hover.t < 5.0 { tint = 4.0 }
+            push_inst(mut o, p.p, p.yaw, p.grade.to_f32(), p.open, tint, i.to_f32())
+        }
+        counts[k.to_u64()] = (o.len() / 8).to_u32()
+        Host.inst(k, o)
+    }
+    Host.state(GL_WRITE | GL_NUDGE)
+    Host.pass(1)
+    for k in 0..KINDS {
+        if counts[k.to_u64()] == 0 { continue }
+        u[40] = hinge(k)
+        Host.paint(P_SHADOW, u)
+        Host.draw(k, k)
+    }
+    u[40] = 0.0
+    Host.paint(P_SHADOW, u)
+    Host.draw(K_TREE, K_TREE)
+    Host.draw(K_ROCK, K_ROCK)
+    Host.state(GL_WRITE | GL_CULL)
+    Host.pass(0)
+    for k in 0..KINDS {
+        if counts[k.to_u64()] == 0 { continue }
+        u[40] = hinge(k)
+        u[41] = if is_edge(k) { 1.0 } else { 0.0 }
+        Host.paint(P_MAIN, u)
+        Host.draw(k, k)
+    }
+    u[40] = 0.0
+    u[41] = 0.0
+    Host.paint(P_MAIN, u)
+    Host.draw(K_LAND, K_LAND)
+    Host.draw(K_ROCK, K_ROCK)
+    Host.draw(K_TREE, K_TREE)
+    Host.state(GL_WRITE)
+    Host.draw(K_GRASS, K_GRASS)
+    Host.paint(P_SKY, u)
+    Host.sky()
+    if g.playing() { g.draw_ghosts(mut u) }
+}
+
+fn Game.draw_ghosts(g: Game, mut u: Vec<f32>) needs { Host } {
+    Host.state(GL_BLEND | GL_CULL)
+    u[42] = 1.0
+    let peek = g.held("KeyG")
+    if g.mode == MODE_DRILL && (g.guided || peek) {
+        let plan = g.plans[g.drill]
+        for k in 0..KINDS {
+            let o: Vec<f32> = []
+            for i in 0..g.prog.state.len() {
+                let p = plan.ps[i]
+                if p.kind != k || g.prog.state[i] != P_MISSING { continue }
+                // Guided builds show one stage at a time; a peek shows everything.
+                if stage_of(p) != g.prog.stage && !peek { continue }
+                push_inst(mut o, p.p, p.yaw, 0.0, 0.0, 3.0, 0.0)
+            }
+            if o.len() == 0 { continue }
+            Host.inst(SLOT_GHOST + 1 + k, o)
+            Host.paint(P_MAIN, u)
+            Host.draw(k, SLOT_GHOST + 1 + k)
+        }
+    }
+    if g.ghost.found && !g.ring {
+        let o: Vec<f32> = []
+        let x = g.ghost.x
+        push_inst(mut o, x.p, x.yaw, 0.0, 0.0, if g.ghost.valid { 1.0 } else { 2.0 }, 0.0)
+        Host.inst(SLOT_GHOST, o)
+        Host.paint(P_MAIN, u)
+        Host.draw(x.kind, SLOT_GHOST)
+    }
+}

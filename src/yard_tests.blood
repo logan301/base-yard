@@ -1,0 +1,219 @@
+namespace yard
+
+fn yard_of(plan: Plan) -> World {
+    let w = World { ps: plan.ps.clone() }
+    w.settle()
+    w
+}
+
+fn empty() -> World { World { ps: [] } }
+
+test "every blueprint stands up on its own" {
+    for plan in all_plans() {
+        let w = World { ps: plan.ps.clone() }
+        let fell = w.settle()
+        assert fell == 0
+    }
+}
+
+test "blueprints have no overlapping pieces" {
+    for plan in all_plans() {
+        for i in 0..plan.ps.len() {
+            for j in 0..i {
+                let a = plan.ps[i]
+                let b = plan.ps[j]
+                if is_tile(a.kind) && is_tile(b.kind) { assert !tiles_clash(a, b) }
+                if is_edge(a.kind) && is_edge(b.kind) { assert !near(a.p, b.p, 0.3) }
+            }
+        }
+    }
+}
+
+test "a finished blueprint counts as finished" {
+    for plan in all_plans() {
+        let w = yard_of(plan)
+        let r = w.compare(plan, true)
+        assert r.done == plan.ps.len().to_u32() && r.extra == 0 && r.next == KINDS
+    }
+}
+
+test "blueprint cupboards are sealed in" {
+    for plan in all_plans() {
+        let r = yard_of(plan).raid()
+        assert r.state == 2
+        assert r.sulfur >= 3150
+    }
+}
+
+test "1x1 airlock falls to two sheet doors" {
+    let r = yard_of(plan_one()).raid()
+    assert r.sulfur == 3150
+    assert r.path.len() == 2
+}
+
+test "a missing ceiling leaves the cupboard open" {
+    let plan = plan_one()
+    let w = World { ps: plan.ps.clone() }
+    w.ps.retain { p => p.kind != K_FLOOR }
+    w.settle()
+    let r = w.raid()
+    assert r.state == 2 && r.sulfur == 0
+}
+
+test "costs match the game" {
+    assert piece_cost(K_WALL, G_STONE).stone == 300
+    assert piece_cost(K_DOORWAY, G_STONE).stone == 210
+    assert piece_cost(K_FLOOR, G_HQM).hqm == 13
+    assert piece_cost(K_TRIFLOOR, G_METAL).frags == 50
+    assert piece_cost(K_TRIFOUND, G_STONE).stone == 150
+    assert piece_cost(K_FOUND, G_TWIG).wood == 50
+}
+
+test "upkeep brackets" {
+    assert upkeep_rate(15) == 100
+    assert upkeep_rate(65) == 138
+    assert upkeep_rate(0) == 0
+}
+
+test "looking at the ground places the first foundation" {
+    let s = Shapes.new()
+    let w = empty()
+    let g = w.aim(s, K_FOUND, v3(0.0, 1.6, 0.0), v3(0.0, -0.5, 0.8).norm(), 0.0, 0)
+    assert g.found && g.valid
+    assert g.x.p.z > 2.0 && g.x.p.y == BASE_Y
+}
+
+test "a second foundation snaps to the first" {
+    let s = Shapes.new()
+    let w = World { ps: [piece(K_FOUND, 0, v3(0.0, BASE_Y, 0.0), 0.0)] }
+    w.settle()
+    let eye = v3(0.0, BASE_Y + 1.6, 0.0)
+    let g = w.aim(s, K_FOUND, eye, v3(0.0, 0.2, 3.0).sub(eye).norm(), 0.0, 0)
+    assert g.found && g.valid
+    assert near(g.x.p, v3(0.0, BASE_Y, 3.0), 0.01)
+    let t = w.aim(s, K_TRIFOUND, eye, v3(0.0, 0.2, 2.4).sub(eye).norm(), 0.0, 0)
+    assert t.found && t.valid && near(tile_edge(t.x, 0).m, v3(0.0, BASE_Y, 1.5), 0.01)
+}
+
+test "walls go on the edge you look at with the hard side out" {
+    let s = Shapes.new()
+    let w = World { ps: [piece(K_FOUND, 0, v3(0.0, BASE_Y, 0.0), 0.0)] }
+    w.settle()
+    let eye = v3(0.0, BASE_Y + 1.6, 0.0)
+    let g = w.aim(s, K_WALL, eye, v3(1.5, BASE_Y, 0.0).sub(eye).norm(), rad(90.0), 0)
+    assert g.found && g.valid
+    assert near(g.x.p, v3(1.5, BASE_Y, 0.0), 0.01)
+    assert yaw_gap(g.x.yaw, rad(90.0)) < 0.01
+    w.ps.push(g.x)
+    w.settle()
+    assert w.ps.len() == 2
+    let up = v3(0.0, BASE_Y + 3.0, 0.0)
+    let lid = w.aim(s, K_FLOOR, eye, up.sub(eye).norm(), rad(90.0), 0)
+    assert lid.found && lid.valid && near(lid.x.p, up, 0.01)
+}
+
+test "pulling out the walls brings down the roof" {
+    let w = yard_of(plan_one())
+    w.ps.retain { p => p.kind != K_WALL && p.kind != K_DOORWAY }
+    let fell = w.settle()
+    assert fell == 4
+}
+
+test "you land on a foundation and can't walk through a wall" {
+    let s = Shapes.new()
+    let w = World { ps: [piece(K_FOUND, 0, v3(0.0, BASE_Y, 0.0), 0.0), piece(K_WALL, 0, v3(0.0, BASE_Y, 1.5), 0.0)] }
+    let b = Player { p: v3(0.0, 2.0, 0.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, ground: false, fly: false, eye: 1.6 }
+    let go = Wish { x: 0.0, z: 1.0, up: false, down: false, fast: true }
+    for _i in 0u32..180 { b.step(w, s, go, 0.0166) }
+    assert std.f32.abs(b.p.y - BASE_Y) < 0.01
+    assert b.p.z < 1.2 && b.p.z > 0.9
+}
+
+test "u stairs can be climbed" {
+    let s = Shapes.new()
+    let w = World { ps: [piece(K_FOUND, 0, v3(0.0, BASE_Y, 0.0), 0.0), piece(K_STAIRU, 0, v3(0.0, BASE_Y, 0.0), 0.0)] }
+    let b = Player { p: v3(-0.8, BASE_Y, -1.45), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, ground: true, fly: false, eye: 1.6 }
+    let go = Wish { x: 0.0, z: 1.0, up: false, down: false, fast: false }
+    for _i in 0u32..45 { b.step(w, s, go, 0.0166) }
+    assert b.p.y > BASE_Y + 1.3
+    b.yaw = rad(90.0)
+    for _i in 0u32..28 { b.step(w, s, go, 0.0166) }
+    b.yaw = rad(180.0)
+    for _i in 0u32..36 { b.step(w, s, go, 0.0166) }
+    assert b.p.y > BASE_Y + 2.6
+}
+
+test "the start screen base stands up" {
+    let w = World { ps: show_base() }
+    assert w.settle() == 0
+}
+
+/// Tries eyes all round a piece until aiming at it offers exactly that piece.
+fn can_place(w: World, s: Shapes, want: Piece, facing: bool) -> bool {
+    let lift: f32 = if is_edge(want.kind) || is_door(want.kind) && want.kind != K_HATCH { 0.9 } else { 0.0 }
+    let aim = want.p.add(v3(0.0, lift, 0.0))
+    for ring in 0u32..3 {
+        for i in 0u32..12 {
+            for hgt in 0u32..3 {
+                let off = heading(i.to_f32() * PI / 6.0 + 0.1).mul(1.3 + ring.to_f32() * 1.1)
+                let eye = aim.add(off).add(v3(0.0, 1.7 - hgt.to_f32() * 1.7, 0.0))
+                let dir = aim.sub(eye).norm()
+                let g = w.aim(s, want.kind, eye, dir, std.f32.atan2(dir.x, dir.z), 0)
+                if g.found && g.valid && same_place(want, g.x) && (!facing || yaw_gap(want.yaw, g.x.yaw) < 0.1) { return true }
+            }
+        }
+    }
+    false
+}
+
+fn buildable(plan: Plan) -> str {
+    let s = Shapes.new()
+    let w = World { ps: [plan.ps[0]] }
+    w.settle()
+    for stage in 0u32..102 {
+        for i in 1..plan.ps.len() {
+            let want = plan.ps[i]
+            if stage_of(want) != stage { continue }
+            if !can_place(w, s, want, plan.outer[i]) { return "${plan.name}: ${kind_name(want.kind)} $i" }
+            w.ps.push(want)
+            w.settle()
+        }
+    }
+    ""
+}
+
+test "blueprint 1 can be built by aiming" { assert buildable(plan_one()) == "" }
+test "blueprint 2 can be built by aiming" { assert buildable(plan_two(false)) == "" }
+test "blueprint 3 can be built by aiming" { assert buildable(plan_hex()) == "" }
+test "blueprint 4 can be built by aiming" { assert buildable(plan_two(true)) == "" }
+test "blueprint 5 can be built by aiming" { assert buildable(plan_quad(false)) == "" }
+test "blueprint 6 can be built by aiming" { assert buildable(plan_quad(true)) == "" }
+
+test "share codes survive a round trip" {
+    let ps = show_base()
+    let .Some(back) = decode_base(encode_base(ps)) else { assert false; return }
+    assert back.len() == ps.len()
+    for i in 0..ps.len() {
+        assert back[i].kind == ps[i].kind && back[i].grade == ps[i].grade
+        assert near(back[i].p, ps[i].p, 0.01) && yaw_gap(back[i].yaw, ps[i].yaw) < 0.01
+    }
+    let w = World { ps: back }
+    assert w.settle() == 0
+}
+
+test "broken share codes are refused" {
+    assert decode_base("") is .None
+    assert decode_base("AQ") is .Some(_)
+    assert decode_base("not a base!") is .None
+    assert decode_base("AQID") is .None
+    assert decode_base("Af8AAAAAAAAAAAA") is .None
+}
+
+test "aiming at a taken edge offers nothing" {
+    let s = Shapes.new()
+    let w = World { ps: [piece(K_FOUND, 0, v3(0.0, BASE_Y, 0.0), 0.0), piece(K_WALL, 0, v3(0.0, BASE_Y, 1.5), 0.0)] }
+    w.settle()
+    let eye = v3(0.0, BASE_Y + 1.6, 0.0)
+    let g = w.aim(s, K_WALL, eye, v3(0.0, BASE_Y, 1.4).sub(eye).norm(), 0.0, 0)
+    assert !g.found
+}

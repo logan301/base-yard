@@ -1,0 +1,314 @@
+/// The practice blueprints, and checking a build against one.
+namespace yard
+
+pub struct Plan {
+    pub name: str
+    pub blurb: str
+    pub ps: Vec<Piece>
+    /// Outside walls, where the hard side must face out.
+    pub outer: Vec<bool>
+}
+
+struct Draft { ps: Vec<Piece> }
+
+fn Draft.put(mut d: Draft, x: Piece) -> Piece {
+    d.ps.push(x)
+    x
+}
+fn Draft.square(mut d: Draft, gx: f32, gz: f32) -> Piece {
+    d.put(piece(K_FOUND, 0, v3(gx * 3.0, BASE_Y, gz * 3.0), 0.0))
+}
+fn Draft.tri(mut d: Draft, on: Piece, side: u32) -> Piece {
+    d.put(beside(K_TRIFOUND, tile_edge(on, side)))
+}
+fn Draft.edge(mut d: Draft, kind: u32, on: Piece, side: u32) {
+    let e = tile_edge(on, side)
+    d.ps.push(piece(kind, 0, e.m, e.a))
+}
+/// A doorway or frame together with its door.
+fn Draft.gate(mut d: Draft, door: u32, on: Piece, side: u32) {
+    let e = tile_edge(on, side)
+    d.put(piece(door_host(door), 0, e.m, e.a))
+    d.ps.push(piece(door, 0, e.m, e.a))
+}
+fn Draft.lid(mut d: Draft, on: Piece) {
+    let k: u32 = if is_tri(on.kind) { K_TRIFLOOR } else { K_FLOOR }
+    d.ps.push(piece(k, 0, on.p.add(v3(0.0, WALL_H, 0.0)), on.yaw))
+}
+fn Draft.item(mut d: Draft, kind: u32, on: Piece, x: f32, z: f32, deg: f32) {
+    d.ps.push(piece(kind, 0, on.p.add(v3(x, 0.0, z)), rad(deg)))
+}
+/// A triangle airlock on one side of a tile: door in from the tile, door out to the world.
+fn Draft.airlock(mut d: Draft, on: Piece, side: u32) {
+    let t = d.tri(on, side)
+    d.gate(K_DMETAL, on, side)
+    d.edge(K_WALL, t, 1)
+    d.gate(K_DMETAL, t, 2)
+    d.lid(t)
+}
+/// Three triangles along two neighbouring tiles, walled on the outside.
+fn Draft.comb(mut d: Draft, a: Piece, b: Piece, side: u32) {
+    let ta = d.tri(a, side)
+    let tb = d.tri(b, side)
+    let gap = d.tri(ta, 2)
+    d.edge(K_WALL, ta, 1)
+    d.edge(K_WALL, gap, 1)
+    d.edge(K_WALL, tb, 2)
+    d.lid(ta)
+    d.lid(tb)
+    d.lid(gap)
+}
+
+fn Draft.done(move d: Draft, name: str, blurb: str) -> Plan {
+    let outer: Vec<bool> = []
+    for p in d.ps {
+        let n: u32 = 0
+        if is_edge(p.kind) {
+            for t in d.ps {
+                if !is_tile(t.kind) || std.f32.abs(t.p.y - p.p.y) > 0.2 { continue }
+                for i in 0..sides(t.kind) {
+                    if near(tile_edge(t, i).m, p.p, 0.2) { n += 1 }
+                }
+            }
+        }
+        outer.push(n == 1)
+    }
+    for p in mut d.ps {
+        if is_block(p.kind) { p.grade = G_STONE }
+    }
+    Plan { name: name.clone(), blurb: blurb.clone(), ps: d.ps, outer: outer }
+}
+
+fn plan_one() -> Plan {
+    let d = Draft { ps: [] }
+    let a = d.square(0.0, 0.0)
+    d.airlock(a, 0)
+    for i in 1u32..4 { d.edge(K_WALL, a, i) }
+    d.lid(a)
+    d.item(K_TC, a, -0.75, -1.0, 0.0)
+    d.item(K_BOX, a, 0.88, 0.2, 270.0)
+    d.item(K_BAG, a, -0.9, 0.4, 0.0)
+    d.done("1x1 with airlock", "The first-night base. Two doors between you and the beach.")
+}
+
+fn plan_two(upstairs: bool) -> Plan {
+    let d = Draft { ps: [] }
+    let a = d.square(0.0, 0.0)
+    let b = d.square(0.0, -1.0)
+    d.airlock(a, 0)
+    d.edge(K_WALL, a, 1)
+    d.edge(K_WALL, a, 3)
+    for i in 1u32..4 { d.edge(K_WALL, b, i) }
+    d.gate(K_DMETAL, a, 2)
+    d.item(K_TC, b, -0.75, -1.0, 0.0)
+    d.item(K_BOX, b, 0.88, -0.1, 270.0)
+    d.item(K_FURN, a, 0.9, -0.8, 270.0)
+    d.item(K_BAG, a, -0.9, 0.2, 0.0)
+    d.lid(b)
+    if !upstairs {
+        d.lid(a)
+        return d.done("2x1 starter", "The classic solo start: airlock, work room, loot room.")
+    }
+    let up = a.p.add(v3(0.0, WALL_H, 0.0))
+    d.put(piece(K_FFRAME, 0, up, 0.0))
+    d.put(piece(K_HATCH, 0, up, 0.0))
+    let a2 = piece(K_FLOOR, 0, up, 0.0)
+    let b2 = piece(K_FLOOR, 0, b.p.add(v3(0.0, WALL_H, 0.0)), 0.0)
+    d.edge(K_WINDOW, a2, 0)
+    d.put(piece(K_BARS, 0, tile_edge(a2, 0).m, tile_edge(a2, 0).a))
+    d.edge(K_WALL, a2, 1)
+    d.edge(K_WALL, a2, 3)
+    for i in 1u32..4 { d.edge(K_WALL, b2, i) }
+    d.lid(a2)
+    d.lid(b2)
+    d.item(K_BOX, b2, 0.0, -0.9, 0.0)
+    d.done("2x1 with an upstairs", "Adds a second floor behind a ladder hatch.")
+}
+
+fn plan_hex() -> Plan {
+    let d = Draft { ps: [] }
+    let first = d.put(piece(K_TRIFOUND, 0, v3(0.0, BASE_Y, 0.0), 0.0))
+    let ts: Vec<Piece> = [first]
+    for i in 0u64..5 { ts.push(d.tri(ts[i], 1)) }
+    d.airlock(first, 2)
+    for i in 1u64..6 { d.edge(K_WALL, ts[i], 2) }
+    d.gate(K_DMETAL, first, 1)
+    d.gate(K_DMETAL, first, 0)
+    d.edge(K_WALL, ts[2], 1)
+    for t in ts { d.lid(t) }
+    d.item(K_TC, ts[2], 0.0, 0.0, 0.0)
+    d.item(K_BOX, ts[4], 0.0, 0.0, 90.0)
+    d.item(K_BAG, ts[1], 0.0, 0.0, 0.0)
+    d.item(K_FURN, ts[5], 0.0, 0.0, 0.0)
+    d.done("Hexagon core", "Six triangles round one point. Good drill for triangle snapping.")
+}
+
+fn plan_quad(combed: bool) -> Plan {
+    let d = Draft { ps: [] }
+    let a = d.square(0.0, 0.0)
+    let b = d.square(1.0, 0.0)
+    let c = d.square(0.0, -1.0)
+    let e = d.square(1.0, -1.0)
+    d.airlock(a, 0)
+    d.edge(K_WALL, b, 0)
+    d.edge(K_WALL, b, 1)
+    d.edge(K_WALL, e, 1)
+    d.edge(K_WALL, e, 2)
+    d.edge(K_WALL, c, 2)
+    d.edge(K_WALL, c, 3)
+    d.edge(K_WALL, a, 3)
+    d.gate(K_GARAGE, a, 1)
+    d.gate(K_GARAGE, b, 2)
+    d.gate(K_DMETAL, e, 3)
+    d.edge(K_WALL, a, 2)
+    for t in [a, b, c, e] { d.lid(t) }
+    d.item(K_TC, c, -0.75, -1.0, 0.0)
+    d.item(K_BOX, c, 0.0, 0.9, 180.0)
+    d.item(K_BOX, e, 0.88, -0.1, 270.0)
+    d.item(K_FURN, b, 0.8, 0.8, 180.0)
+    d.item(K_BAG, a, -0.9, 0.0, 0.0)
+    if !combed {
+        return d.done("2x2 core", "Four rooms in a loop, so raiders go through every door.")
+    }
+    d.comb(b, e, 1)
+    d.comb(e, c, 2)
+    d.comb(c, a, 3)
+    let f = d.tri(b, 0)
+    d.edge(K_WALL, f, 1)
+    d.edge(K_WALL, f, 2)
+    d.lid(f)
+    d.done("2x2 with honeycomb", "The 2x2 core wrapped in a second layer of stone.")
+}
+
+pub fn all_plans() -> Vec<Plan> {
+    [plan_one(), plan_two(false), plan_hex(), plan_two(true), plan_quad(false), plan_quad(true)]
+}
+
+/// The finished base on the start screen: the honeycombed 2x2 with a metal upper floor.
+pub fn show_base() -> Vec<Piece> {
+    let base = plan_quad(true)
+    let d = Draft { ps: base.ps.clone() }
+    let first = d.ps.len()
+    let a = piece(K_FLOOR, 0, v3(0.0, BASE_Y + 3.0, 0.0), 0.0)
+    let b = piece(K_FLOOR, 0, v3(3.0, BASE_Y + 3.0, 0.0), 0.0)
+    let c = piece(K_FLOOR, 0, v3(0.0, BASE_Y + 3.0, -3.0), 0.0)
+    let e = piece(K_FLOOR, 0, v3(3.0, BASE_Y + 3.0, -3.0), 0.0)
+    for w in [(a, 0u32), (b, 1u32), (e, 2u32), (c, 3u32)] { d.gate(K_BARS, w.0, w.1) }
+    d.edge(K_WALL, b, 0)
+    d.edge(K_WALL, e, 1)
+    d.edge(K_WALL, c, 2)
+    d.gate(K_GARAGE, a, 3)
+    for t in [a, b, c, e] { d.lid(t) }
+    for i in first..d.ps.len() {
+        if is_block(d.ps[i].kind) { d.ps[i].grade = G_METAL }
+    }
+    let roofs = d.ps.len()
+    for t in [(a, 180.0f32), (b, 180.0f32), (c, 0.0f32), (e, 0.0f32)] { d.item(K_ROOF, t.0, 0.0, 0.0, t.1) }
+    for i in roofs..d.ps.len() {
+        d.ps[i].p.y += WALL_H
+        d.ps[i].grade = G_WOOD
+    }
+    for i in 0..base.ps.len() {
+        // Battlements round the edge of the honeycomb roof.
+        if base.ps[i].kind == K_WALL && base.outer[i] {
+            d.ps.push(piece(K_LOW, G_STONE, base.ps[i].p.add(v3(0.0, WALL_H, 0.0)), base.ps[i].yaw))
+        }
+    }
+    d.ps
+}
+
+/// Which stage of the build a piece belongs to. Lower stages come first.
+pub fn stage_of(p: Piece) -> u32 {
+    let level = std.f32.round(fmax(0.0, p.p.y - BASE_Y) / WALL_H).to_u32()
+    if is_loose(p.kind) { return 101 }
+    if is_door(p.kind) || p.kind == K_BARS { return 100 }
+    if is_edge(p.kind) { level * 2 + 1 } else { level * 2 }
+}
+
+pub fn stage_name(s: u32) -> str {
+    match s {
+        0 => "Foundations",
+        1 => "Ground floor walls",
+        2 => "Ceiling",
+        3 => "Upstairs walls",
+        4 => "Roof",
+        100 => "Doors",
+        101 => "Cupboard and loot",
+        102 => "Upgrade to stone",
+        _ => "",
+    }
+}
+
+pub const P_MISSING: u8 = 0
+pub const P_LOW: u8 = 1
+pub const P_FLIPPED: u8 = 2
+pub const P_DONE: u8 = 3
+
+/// Where a build stands against its blueprint.
+pub struct Progress {
+    pub state: Vec<u8>
+    pub done: u32
+    pub extra: u32
+    /// Which pieces in the yard are not in the blueprint.
+    pub strays: Vec<u64>
+    pub flipped: u32
+    pub stage: u32
+    pub left: u32
+    /// Next kind of piece to place, or KINDS when there is none.
+    pub next: u32
+}
+
+fn same_place(want: Piece, got: Piece) -> bool {
+    if want.kind != got.kind { return false }
+    if !is_loose(want.kind) { return near(want.p, got.p, 0.2) }
+    // Loose items may go anywhere in the right room.
+    std.f32.abs(want.p.y - got.p.y) < 0.3 && v3(want.p.x - got.p.x, 0.0, want.p.z - got.p.z).len() < 2.2
+}
+
+pub fn World.compare(w: World, plan: Plan, upgrades: bool) -> Progress {
+    let used = Vec.filled<bool>(w.ps.len(), false)
+    let r = Progress { state: [], done: 0, extra: 0, strays: [], flipped: 0, stage: 1000, left: 0, next: KINDS }
+    for i in 0..plan.ps.len() {
+        let want = plan.ps[i]
+        let st = P_MISSING
+        for j in 0..w.ps.len() {
+            if used[j] || !same_place(want, w.ps[j]) { continue }
+            used[j] = true
+            let got = w.ps[j]
+            st = if plan.outer[i] && yaw_gap(want.yaw, got.yaw) > 1.6 { P_FLIPPED }
+                else if upgrades && is_block(got.kind) && got.grade < want.grade { P_LOW }
+                else { P_DONE }
+            break
+        }
+        r.state.push(st)
+        if st == P_DONE { r.done += 1 }
+        if st == P_FLIPPED { r.flipped += 1 }
+        if st == P_MISSING {
+            let s = stage_of(want)
+            if s < r.stage {
+                r.stage = s
+                r.left = 0
+                r.next = want.kind
+            }
+            if s == r.stage { r.left += 1 }
+        }
+    }
+    if r.stage == 1000 && r.done < plan.ps.len().to_u32() {
+        r.stage = 102
+        r.left = plan.ps.len().to_u32() - r.done
+    }
+    for j in 0..used.len() {
+        if !used[j] {
+            r.extra += 1
+            r.strays.push(j)
+        }
+    }
+    r
+}
+
+/// Seconds for gold; silver is 1.6 times and bronze 2.6 times as long.
+pub fn gold_time(plan: Plan, upgrades: bool) -> f32 {
+    let t: f32 = 0.0
+    for p in plan.ps { t += if upgrades && is_block(p.kind) { 3.4 } else { 2.2 } }
+    std.f32.round(t / 5.0) * 5.0
+}

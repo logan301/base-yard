@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Base Yard: practice Rust base building</title>
+<meta name="description" content="Free browser yard for practicing Rust base building. Timed blueprints, real costs and upkeep, and a raid check that finds the cheapest way in.">
+<meta property="og:title" content="Base Yard">
+<meta property="og:description" content="Practice building Rust bases in your browser. Timed blueprints, real costs, raid check.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://logan301.github.io/base-yard/card.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#25221d">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@400;600;800&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app" class="athome">
+  <canvas id="view" tabindex="-1"></canvas>
+  <div id="hud">
+    <div id="cross"></div>
+    <div id="mode" class="card"></div>
+    <div id="side"><div id="cost" class="card"></div><div id="raid" class="card"></div></div>
+    <div id="info"></div>
+    <div id="belt"></div>
+    <div id="radial"></div>
+    <div id="touch">
+      <div id="stick"><i></i></div>
+      <button id="t-menu" data-a="pause" aria-label="Menu">Menu</button>
+      <button id="t-peek" data-k="KeyG">Peek</button>
+      <div id="pads">
+        <button data-a="ring">Pieces</button>
+        <button data-a="rot">Rotate</button>
+        <button data-a="undo">Undo</button>
+        <button data-a="raid">Raid</button>
+        <button data-a="fly">Fly</button>
+        <button data-k="KeyC">Down</button>
+        <button data-k="Space">Up</button>
+        <button data-a="use">Door</button>
+        <button data-a="place" class="main">Build</button>
+      </div>
+    </div>
+  </div>
+  <div id="panel"></div>
+  <div id="toast" role="status"></div>
+</div>
+<p id="fail" hidden></p>
+<noscript>Base Yard needs JavaScript and WebGL 2 to run.</noscript>
+<script src="loader.js"></script>
+</body>
+</html>

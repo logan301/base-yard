@@ -1,0 +1,243 @@
+/// GLSL for the yard. `u` is one array of vec4: see `Game.uniforms` for the slots.
+namespace yard
+
+fn glsl(parts: Vec<str>) -> str {
+    let s = """
+    #version 300 es
+    precision highp float;
+    precision highp sampler2DShadow;
+    uniform vec4 u[20];
+    uniform sampler2DShadow shade;
+    #define SUN u[9].xyz
+    #define EYE u[8].xyz
+    #define TIME u[8].w
+
+    """
+    for p in parts { s.push(p) }
+    s
+}
+
+fn glsl_noise() -> str {
+    """
+    float h1(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
+    float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+      return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}
+    float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<4;i++){s+=a*ns(p);p=p*2.03+7.1;a*=.5;}return s;}
+    vec3 skyc(vec3 d){
+      float y=max(d.y,0.);
+      vec3 c=mix(vec3(.70,.66,.58),vec3(.17,.32,.50),pow(smoothstep(0.,.5,y),.65));
+      float s=max(dot(d,SUN),0.);
+      return c+vec3(1.,.60,.26)*(pow(s,5.)*.20+pow(s,50.)*.22);}
+    vec3 tone(vec3 c){c*=.80;c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);return pow(clamp(c,0.,1.),vec3(1./2.2));}
+
+    """
+}
+
+pub fn sky_vs() -> str {
+    glsl(["""
+    out vec2 q;
+    void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));q=p*2.-1.;gl_Position=vec4(q,.99999,1.);}
+    """])
+}
+
+pub fn sky_fs() -> str {
+    glsl([glsl_noise(), """
+    in vec2 q; out vec4 o;
+    void main(){
+      vec3 d=normalize(u[14].xyz+(q.x-u[14].w)*u[12].xyz+q.y*u[13].xyz);
+      vec3 c=skyc(d);
+      if(d.y>.015){
+        vec2 p=d.xz/(d.y+.12)*1.5+TIME*.006;
+        float n=fbm(p*1.3)*.75+fbm(p*4.1+3.)*.3;
+        float k=smoothstep(.50,.82,n)*smoothstep(.015,.22,d.y);
+        vec3 lit=mix(vec3(.62,.63,.66),vec3(1.,.93,.82),smoothstep(.45,.9,fbm(p*1.3+SUN.xz*.25)+.25));
+        c=mix(c,lit,k*.75);
+      }
+      c+=vec3(1.,.9,.7)*smoothstep(.9994,.9998,dot(d,SUN))*3.;
+      o=vec4(tone(c),1.);
+    }
+    """])
+}
+
+fn vs_body() -> str {
+    """
+    layout(location=0) in vec3 p;
+    layout(location=1) in vec3 n;
+    layout(location=2) in vec2 uv;
+    layout(location=3) in float m;
+    layout(location=4) in vec4 a;
+    layout(location=5) in vec4 b;
+    vec3 turn(vec3 v,float y){float c=cos(y),s=sin(y);return vec3(v.x*c+v.z*s,v.y,v.z*c-v.x*s);}
+    vec3 place(out vec3 nn){
+      vec3 q=p; nn=n; float hinge=u[10].x;
+      if(hinge==1.){vec3 h=vec3(-.6,0,0);float t=b.y*1.8;q=h+turn(q-h,t);nn=turn(nn,t);}
+      if(hinge==2.)q.y=min(q.y+b.y*2.7,2.74);
+      if(hinge==3.){float t=b.y*1.75,c=cos(t),s=sin(t);vec3 h=vec3(0,-.07,-1.2);q-=h;
+        q=vec3(q.x,q.y*c+q.z*s,q.z*c-q.y*s)+h;nn=vec3(nn.x,nn.y*c+nn.z*s,nn.z*c-nn.y*s);}
+      if(m>=20.&&m<24.)q*=b.x;
+      q=turn(q,a.w)+a.xyz; nn=turn(nn,a.w);
+      if(m==20.||m==23.){float w=sin(TIME*1.7+a.x*.35+a.z*.27)+.5*sin(TIME*3.1+a.x);
+        q.xz+=w*(m==23.?.10*p.y/.4*b.x:.012*p.y);}
+      return q;}
+
+    """
+}
+
+pub fn shadow_vs() -> str {
+    glsl([vs_body(), """
+    void main(){vec3 nn;vec3 q=place(nn);gl_Position=mat4(u[4],u[5],u[6],u[7])*vec4(q,1.);}
+    """])
+}
+
+pub fn shadow_fs() -> str { glsl(["void main(){}\n"]) }
+
+pub fn main_vs() -> str {
+    glsl([vs_body(), """
+    out vec3 wp; out vec3 wn; out vec3 lp; out vec3 ln; out vec2 tuv; flat out vec4 inf; flat out float mat; out vec4 sp;
+    void main(){
+      vec3 nn;vec3 q=place(nn);
+      wp=q;wn=nn;lp=p;ln=n;tuv=uv;inf=b;mat=m;
+      sp=mat4(u[4],u[5],u[6],u[7])*vec4(q+nn*.05,1.);
+      gl_Position=mat4(u[0],u[1],u[2],u[3])*vec4(q,1.);
+    }
+    """])
+}
+
+pub fn main_fs() -> str {
+    glsl([glsl_noise(), main_fs_surface(), """
+    vec3 bump(vec3 N,float h,float k){
+      vec3 dx=dFdx(wp),dy=dFdy(wp);float hx=dFdx(h)*k,hy=dFdy(h)*k;
+      vec3 r1=cross(dy,N),r2=cross(N,dx);float det=dot(dx,r1);
+      return normalize(abs(det)*N-sign(det)*(hx*r1+hy*r2));}
+    float lit(){
+      vec3 s=sp.xyz/sp.w*.5+.5;
+      if(s.x<.01||s.y<.01||s.x>.99||s.y>.99||s.z>1.)return 1.;
+      float t=0.;
+      for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)t+=texture(shade,vec3(s.xy+vec2(x,y)*u[11].x,s.z-.0011));
+      return t/9.;}
+    void main(){
+      vec3 V=normalize(EYE-wp);vec3 N=normalize(wn);
+      float far=length(EYE-wp);
+      if(u[10].z>0.){
+        // Ghosts: flat blueprint sheets with a half-metre grid.
+        vec3 c=inf.z>1.5?(inf.z>2.5?vec3(.30,.62,.90):vec3(.90,.22,.14)):vec3(.42,.78,1.);
+        vec2 g=abs(fract(tuv*2.+.0001)-.5);
+        float w=fwidth(tuv.x)*2.+fwidth(tuv.y)*2.;
+        float line=1.-smoothstep(0.,w+.03,.5-max(g.x,g.y));
+        float rim=pow(1.-abs(dot(N,V)),2.);
+        float k=inf.z>2.5?.20:.36;
+        o=vec4(c*(.75+.5*line+rim*.6),clamp(k+line*.34+rim*.3+.05*sin(TIME*4.),0.,.9));
+        return;
+      }
+      float h=0.,gl=.12,glow=0.;
+      vec3 c=pow(surface(h,gl,glow),vec3(1.7))*1.15;
+      float k=clamp(1.4-far*.045,0.,1.);
+      N=bump(N,h,k);
+      float sh=lit();
+      float d=max(dot(N,SUN),0.)*sh;
+      float up=N.y*.5+.5;
+      vec3 amb=mix(vec3(.24,.20,.15),vec3(.42,.50,.62),up);
+      // Darker where a piece meets the floor below it.
+      if(mat<13.)amb*=mix(.62,1.,smoothstep(0.,.9,wp.y-u[11].y*0.-floor((wp.y-.75)/3.)*3.-.75))*.35+.65;
+      vec3 H=normalize(SUN+V);
+      float spec=pow(max(dot(N,H),0.),mix(8.,70.,gl))*gl*sh*2.2;
+      vec3 col=c*(amb+vec3(2.5,1.95,1.35)*d)+vec3(1.,.86,.66)*spec;
+      col+=c*skyc(reflect(-V,N))*gl*.45;
+      if(mat==20.||mat==23.)col+=c*vec3(.9,.8,.3)*pow(max(dot(-V,SUN),0.),3.)*sh*.8;
+      col+=glow*vec3(2.4,.85,.2)*(.8+.2*sin(TIME*9.+wp.x*8.));
+      if(inf.z>4.5)col=mix(col,vec3(1.,.16,.07),.42+.14*sin(TIME*5.));
+      else if(inf.z>3.5)col=mix(col,vec3(.35,.72,1.),.20+.05*sin(TIME*5.));
+      float f=1.-exp(-pow(far*.0060,1.6));
+      vec3 dir=-V;dir.y=max(dir.y,.02);
+      col=mix(col,skyc(normalize(dir)),f);
+      o=vec4(tone(col),1.);
+    }
+    """])
+}
+
+/// What every material looks like: colour, height for bumps, and shine.
+fn main_fs_surface() -> str {
+    """
+    in vec3 wp; in vec3 wn; in vec3 lp; in vec3 ln; in vec2 tuv; flat in vec4 inf; flat in float mat; in vec4 sp;
+    out vec4 o;
+    vec3 twig(vec2 v,inout float h){
+      float lash=abs(fract(v.y*.72+.2)-.5)*2.;
+      float x=v.x*7.+ns(vec2(v.x*2.3,v.y*1.4))*.9;
+      float s=abs(fract(x)-.5)*2.,id=floor(x);
+      if(s>.80&&lash<.88)discard;
+      h=(1.-s*s)*.035;
+      vec3 c=mix(vec3(.30,.20,.11),vec3(.52,.38,.21),h1(vec2(id,3.)));
+      c*=.65+.6*ns(vec2(v.x*60.,v.y*6.));
+      if(lash>.88){h=.05;c=vec3(.50,.42,.27)*(.7+.5*ns(v*vec2(12.,50.)));}
+      return c;}
+    vec3 wood(vec2 v,inout float h){
+      float x=v.x/.27,id=floor(x),f=fract(x);
+      float cut=fract(v.y/1.5+h1(vec2(id,1.)));
+      float edge=min(min(f,1.-f)*.27,min(cut,1.-cut)*1.5);
+      float g=ns(vec2(v.x*48.,v.y*2.6+id*9.))*.6+ns(vec2(v.x*120.,v.y*6.))*.4;
+      h=smoothstep(0.,.014,edge)*(.022+g*.004);
+      vec3 c=mix(vec3(.27,.17,.09),vec3(.46,.31,.18),h1(vec2(id,floor(v.y/1.5+h1(vec2(id,1.)))+5.)));
+      return c*(.6+.65*g)*(.45+.55*smoothstep(0.,.018,edge));}
+    vec3 stone(vec2 v,inout float h,float soft){
+      float r=v.y/.375,row=floor(r);
+      float wv=.62+.35*h1(vec2(row,2.));
+      float x=v.x/wv+h1(vec2(row,8.))*3.,id=floor(x);
+      vec2 f=vec2(fract(x)*wv,fract(r)*.375);
+      float wob=(ns(v*9.)-.5)*.03;
+      float edge=min(min(f.x,wv-f.x),min(f.y,.375-f.y))+wob;
+      float n=fbm(v*5.+id*3.);
+      float k=smoothstep(.008,.045,edge);
+      h=k*(.045+n*.018);
+      vec3 c=mix(vec3(.33,.31,.28),vec3(.53,.50,.45),h1(vec2(id,row)))*(.62+.7*n);
+      if(soft>.5){c=mix(vec3(.52,.48,.41)*(.7+.5*n),c,.35);h*=.35;}
+      return mix(vec3(.17,.15,.13),c,k*.9+.1);}
+    vec3 metal(vec2 v,inout float h,inout float gl,float soft){
+      vec2 s=vec2(1.,1.5),i=floor(v/s),f=fract(v/s)*s;
+      float e=min(min(f.x,s.x-f.x),min(f.y,s.y-f.y));
+      float rg=sin(v.x*6.28318/.125);
+      h=rg*.010*(1.-soft)+smoothstep(0.,.012,e)*.012;
+      float r=smoothstep(.46,.74,fbm(v*2.3+i*5.)+.18*ns(v*22.)+.10*smoothstep(.10,0.,e));
+      vec3 c=mix(vec3(.36,.37,.36),vec3(.47,.44,.38),h1(i+4.))*(.8+.25*ns(v*vec2(60.,5.)));
+      c=mix(c,mix(vec3(.27,.14,.08),vec3(.40,.23,.13),ns(v*17.)),r*.78);
+      gl=.42*(1.-r);
+      if(soft>.5){float b=min(abs(f.x-.5),abs(f.y-.75));if(b<.05){c=vec3(.29,.20,.12)*(.7+.5*ns(v*vec2(9.,40.)));h=.04;gl=.05;}}
+      return c*(.55+.45*smoothstep(0.,.02,e));}
+    vec3 hqm(vec2 v,inout float h,inout float gl){
+      vec2 s=vec2(1.5,1.),i=floor(v/s),f=fract(v/s)*s;
+      float e=min(min(f.x,s.x-f.x),min(f.y,s.y-f.y));
+      vec2 q=abs(f-s*.5);float riv=length(q-(s*.5-.09));
+      h=smoothstep(0.,.03,e)*.03+smoothstep(.028,.016,riv)*.014;
+      gl=.72;
+      vec3 c=mix(vec3(.17,.20,.23),vec3(.25,.28,.31),h1(i+2.))*(.82+.3*ns(v*vec2(70.,3.)));
+      return c*(.4+.6*smoothstep(0.,.03,e));}
+    vec3 grassy(vec2 v,inout float h){
+      float n=fbm(v*.10),m=fbm(v*.9),d=smoothstep(.50,.66,fbm(v*.17+9.)+.12*ns(v*2.));
+      float yard=smoothstep(17.,5.,length(v-vec2(1.5,-1.)))*.55;
+      vec3 g=mix(vec3(.17,.20,.07),vec3(.33,.31,.13),n*1.1)*(.65+.7*m);
+      vec3 e=mix(vec3(.30,.23,.15),vec3(.42,.34,.23),m)*(.75+.4*ns(v*7.));
+      h=fbm(v*3.)*.10;
+      return mix(g,e,clamp(d*.75+yard*ns(v*.8+2.)*1.4,0.,1.));}
+    vec3 surface(inout float h,inout float gl,inout float glow){
+      vec2 v=tuv;float soft=(u[10].y>0.&&ln.z<-.5)?1.:0.;
+      if(mat==0.){
+        if(inf.x<.5)return twig(v,h);
+        if(inf.x<1.5)return wood(v,h)*(1.+soft*.18);
+        if(inf.x<2.5)return abs(ln.y)>.7?stone(v*.45+7.,h,0.)*.95:stone(v+vec2(0.,3.),h,soft);
+        if(inf.x<3.5)return metal(v,h,gl,soft);
+        return hqm(v,h,gl);}
+      if(mat==5.){vec3 c=metal(v*1.3+.4,h,gl,0.);return c*vec3(.88,.92,.95);}
+      if(mat==6.){float n=ns(v*vec2(3.,60.));gl=.35;h=n*.004;return mix(vec3(.36,.37,.36),vec3(.44,.25,.14),smoothstep(.5,.8,fbm(v*2.))*.6)*(.75+.35*n);}
+      if(mat==7.)return hqm(v*1.7+.3,h,gl)*1.15;
+      if(mat==8.)return wood(v.yx*1.25,h)*1.12;
+      if(mat==9.){gl=.5;return vec3(.13,.13,.13)*(.7+.5*ns(v*30.));}
+      if(mat==10.){h=ns(v*60.)*.004+sin(v.y*14.)*.01;return mix(vec3(.36,.12,.09),vec3(.44,.38,.28),step(.5,lp.z))*(.75+.35*ns(v*40.));}
+      if(mat==11.){float n=fbm(v*7.);h=n*.03;return mix(vec3(.26,.21,.17),vec3(.45,.35,.26),n);}
+      if(mat==12.){glow=1.;return vec3(.5,.2,.05);}
+      if(mat==20.){float n=ns(lp.xz*5.+lp.y*7.);h=n*.12;return mix(vec3(.055,.10,.05),vec3(.15,.20,.08),n)*(.8+.4*h1(vec2(inf.w,1.)));}
+      if(mat==21.)return vec3(.20,.14,.09)*(.6+.7*ns(v*vec2(14.,2.)));
+      if(mat==22.){float n=fbm(lp.xz*3.+lp.y*2.);h=n*.12;return mix(vec3(.24,.23,.20),vec3(.45,.42,.37),n);}
+      if(mat==23.)return mix(vec3(.10,.12,.04),mix(vec3(.38,.37,.15),vec3(.52,.44,.20),h1(vec2(inf.w,2.))),clamp(lp.y*2.6,0.,1.));
+      return grassy(wp.xz,h);}
+
+    """
+}

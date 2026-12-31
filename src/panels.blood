@@ -1,0 +1,107 @@
+/// The full-screen menus.
+namespace yard
+
+fn seg(act: str, on: u32, labels: Vec<str>) -> str {
+    let o = "<div class=\"seg\">"
+    for i in 0..labels.len() {
+        let pressed = if i.to_u32() == on { "true" } else { "false" }
+        o.push("<button data-a=\"$act:$i\" aria-pressed=\"$pressed\">${labels[i]}</button>")
+    }
+    o.push("</div>")
+    o
+}
+
+fn slider(name: str, label: str, lo: u32, hi: u32, at: f32) -> str {
+    "<label>$label<input id=\"set-$name\" type=\"range\" min=\"$lo\" max=\"$hi\" value=\"${at.to_u32()}\" data-i=\"$name\"></label>"
+}
+
+fn Game.settings(g: Game) -> str {
+    "<div class=\"sets\">${slider("sens", "Look speed", 10, 300, g.sens)}${slider("fov", "Field of view", 60, 100, g.fov)}${slider("vol", "Sound", 0, 100, g.vol)}</div>"
+}
+
+pub fn Game.home_html(g: Game) -> str {
+    let o = "<div class=\"home\"><h1>Base Yard</h1><p class=\"lead\">Practice building Rust bases in your browser. Real costs, snapping like the game, and no one shooting at you.</p>"
+    let kept = g.kept.len()
+    let free = if kept > 0 { "Carry on with your base <small>$kept pieces</small>" } else { "Free build" }
+    o.push("<button class=\"go\" data-a=\"free\">$free</button><h2>Build from a blueprint</h2>")
+    o.push(seg("guided", if g.guided { 0 } else { 1 }, ["Show the ghosts", "From memory"]))
+    o.push(seg("ups", if g.upgrades { 0 } else { 1 }, ["Twig, then stone", "Twig only"]))
+    o.push("<ul>")
+    for i in 0..g.plans.len() {
+        let p = g.plans[i]
+        let gold = gold_time(p, g.upgrades)
+        let best = g.best[g.best_at(i)]
+        let score = if best > 0.0 { "<em>${medal(best, gold)} ${clock(best)}</em>" } else { "<em class=\"none\">Gold ${clock(gold).replace(".0", "")}</em>" }
+        o.push("<li><button data-a=\"drill:$i\"><b>${p.name}</b><span>${p.blurb}</span><i>${p.ps.len()} pieces</i>$score</button></li>")
+    }
+    o.push("</ul><footer>Fan-made and free. Not affiliated with Facepunch Studios. The game code is written in <a href=\"https://blood-lang.org\" target=\"_blank\" rel=\"noopener\">Blood</a>. <a href=\"https://github.com/logan301/base-yard\" target=\"_blank\" rel=\"noopener\">Source</a></footer></div>")
+    o
+}
+
+const HELP: str = "<table class=\"keys\"><tr><th>Move</th><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> and <kbd>Shift</kbd> to run</td></tr><tr><th>Jump or fly up</th><td><kbd>Space</kbd></td></tr><tr><th>Fly down</th><td><kbd>C</kbd></td></tr><tr><th>Fly on or off</th><td><kbd>F</kbd></td></tr><tr><th>Place or use hammer</th><td>Left click</td></tr><tr><th>Pick a piece or hammer action</th><td>Hold right click</td></tr><tr><th>Rotate or flip</th><td><kbd>R</kbd></td></tr><tr><th>Switch item</th><td><kbd>1</kbd> to <kbd>=</kbd> or scroll</td></tr><tr><th>Open or close a door</th><td><kbd>E</kbd></td></tr><tr><th>Undo</th><td><kbd>Z</kbd></td></tr><tr><th>Raid check</th><td><kbd>T</kbd></td></tr><tr><th>Peek at the blueprint</th><td>Hold <kbd>G</kbd></td></tr></table>"
+
+pub fn Game.pause_html(g: Game) -> str {
+    let o = "<div class=\"box\"><h2>${if g.mode == MODE_DRILL { g.plans[g.drill].name.clone() } else { "Free build" }}</h2><button class=\"go\" data-a=\"resume\">Back to building</button><div class=\"row\">"
+    if g.mode == MODE_DRILL {
+        o.push("<button data-a=\"again\">Start again</button>")
+    } else {
+        if g.guest { o.push("<button data-a=\"adopt\">Save as my base</button>") }
+        o.push("<button data-a=\"share\">Copy share link</button><button data-a=\"clear\">Clear the yard</button>")
+    }
+    o.push("<button data-a=\"home\">Main menu</button></div>")
+    if g.mode == MODE_FREE {
+        o.push("<h3>Upgrade every block to</h3><div class=\"row four\"><button data-a=\"all:1\">Wood</button><button data-a=\"all:2\">Stone</button><button data-a=\"all:3\">Sheet metal</button><button data-a=\"all:4\">Armored</button></div>")
+    }
+    o.push("<div class=\"phone\">${total_html(g.world)}</div>")
+    o.push("<h3>Settings</h3>${g.settings()}<div class=\"desk\"><h3>Controls</h3>")
+    o.push(HELP)
+    o.push("</div><p class=\"fine\">Stability is an approximation. Raid costs are from the September 2026 server files.</p></div>")
+    o
+}
+
+pub fn Game.done_html(g: Game) -> str {
+    let plan = g.plans[g.drill]
+    let gold = gold_time(plan, g.upgrades)
+    let best = g.best[g.best_at(g.drill)]
+    let m = medal(g.clock, gold)
+    let o = "<div class=\"box done\"><p class=\"medal ${std.text.ascii_lower_str(m)}\">$m</p><h2>${plan.name}</h2><p class=\"time\">${clock(g.clock)}</p><p>"
+    if g.new_best { o.push("New personal best. ") } else { o.push("Your best is ${clock(best)}. ") }
+    if m != "Gold" { o.push("Gold is ${clock(gold)}. ") }
+    if g.peeks > 0 { o.push("You peeked ${g.peeks} ${if g.peeks == 1 { "time" } else { "times" }}. ") }
+    o.push("</p><button class=\"go\" data-a=\"again\">Build it again</button><div class=\"row\">")
+    if g.drill + 1 < g.plans.len() { o.push("<button data-a=\"next\">Next blueprint</button>") }
+    o.push("<button data-a=\"keep\">Keep building on it</button><button data-a=\"home\">Main menu</button></div></div>")
+    o
+}
+
+pub fn Game.mode_html(g: Game) -> str {
+    if g.mode == MODE_FREE {
+        let title = if g.guest { "Not saved <small>open the menu to keep this base</small>" } else { "Free build" }
+        return "<h4>$title</h4><p>${if g.world.ps.len() == 0 { "Look at the ground and click to place your first foundation." } else { "<kbd>Esc</kbd> menu <kbd>T</kbd> raid check <kbd>Z</kbd> undo" }}</p>"
+    }
+    let plan = g.plans[g.drill]
+    let r = g.prog
+    let total = plan.ps.len().to_u32()
+    let o = "<h4>${plan.name}</h4><p class=\"time\">${clock(g.clock)}</p><div class=\"bar\"><i style=\"width:${r.done * 100 / total}%\"></i></div>"
+    if r.stage == 102 {
+        if r.flipped > 0 && r.left == r.flipped { o.push("<p class=\"bad\">${r.flipped} ${if r.flipped == 1 { "wall has its" } else { "walls have their" }} soft side out. Hammer, then Rotate.</p>") }
+        else { o.push("<p><b>Upgrade to stone</b> ${r.left} left</p><p class=\"hint\">Hammer <kbd>2</kbd>, then click each block</p>") }
+    } else if g.guided {
+        o.push("<p><b>${stage_name(r.stage)}</b> ${r.left} left</p>")
+        if r.next < KINDS {
+            let how = if is_block(r.next) { "hold right click" } else { "press <kbd>${belt_key(slot_of(r.next))}</kbd>" }
+            o.push("<p class=\"hint\">Next: ${std.text.ascii_lower_str(kind_name(r.next))} <span class=\"desk\">($how)</span></p>")
+        }
+    } else {
+        let placed: u32 = 0
+        for st in r.state { if st != P_MISSING { placed += 1 } }
+        o.push("<p>$placed of $total placed</p><p class=\"hint desk\">Hold <kbd>G</kbd> to peek</p>")
+    }
+    if r.extra > 0 { o.push("<p class=\"bad\">${r.extra} not in the blueprint</p>") }
+    o
+}
+
+fn belt_key(slot: u32) -> str {
+    let at = slot.to_u64()
+    BELT_KEYS[at..at + 1]
+}

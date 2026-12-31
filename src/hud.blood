@@ -1,0 +1,268 @@
+/// Every word and picture on top of the 3D view, written as HTML.
+namespace yard
+
+pub const U_MODE: u64 = 0
+pub const U_COST: u64 = 1
+pub const U_INFO: u64 = 2
+pub const U_BELT: u64 = 3
+pub const U_RADIAL: u64 = 4
+pub const U_TOAST: u64 = 5
+pub const U_RAID: u64 = 6
+pub const U_PANEL: u64 = 7
+pub const U_COUNT: u64 = 8
+
+pub fn ui_id(i: u64) -> str {
+    match i { 0 => "mode", 1 => "cost", 2 => "info", 3 => "belt", 4 => "radial", 5 => "toast", 6 => "raid", _ => "panel" }
+}
+
+/// 12345 as "12,345".
+pub fn num(n: u32) -> str {
+    if n < 1000 { return "$n" }
+    let tail = n % 1000
+    let pad = if tail < 10 { "00" } else if tail < 100 { "0" } else { "" }
+    "${num(n / 1000)},$pad$tail"
+}
+
+pub fn clock(t: f32) -> str {
+    let tenths = (fmax(t, 0.0) * 10.0).to_u32()
+    let s = tenths / 10
+    let pad = if s % 60 < 10 { "0" } else { "" }
+    "${s / 60}:$pad${s % 60}.${tenths % 10}"
+}
+
+fn dp(x: f32) -> str {
+    let s = ""
+    std.text.push_f32(mut s, x, 1)
+    s
+}
+
+fn iso(p: V3) -> (f32, f32) { ((p.x - p.z) * 0.72, (p.x + p.z) * 0.40 - p.y * 0.90) }
+
+/// A small picture of a piece, drawn from the same parts as its 3D model.
+pub fn icon(s: Shapes, k: u32) -> str {
+    let all: Vec<Face> = []
+    for i in s.from(k)..s.to(k) {
+        let q = s.parts[i]
+        // Foundations are mostly underground; show a slab.
+        if is_found(k) {
+            q.h.y = 0.45
+            q.c.y = -0.45
+        }
+        part_faces(q, mut all)
+    }
+    let eye = v3(1.0, 0.85, 1.0)
+    let show: Vec<Face> = []
+    let x0: f32 = 1000.0
+    let x1: f32 = -1000.0
+    let y0: f32 = 1000.0
+    let y1: f32 = -1000.0
+    for f in all {
+        for c in [f.a, f.b, f.c, f.d] {
+            let (x, y) = iso(c)
+            x0 = fmin(x0, x)
+            x1 = fmax(x1, x)
+            y0 = fmin(y0, y)
+            y1 = fmax(y1, y)
+        }
+        if f.normal().dot(eye) > 0.01 { show.push(f) }
+    }
+    show.sort_by { a, b => depth_order(a, b, eye) }
+    let k2 = 42.0 / fmax(x1 - x0, y1 - y0)
+    let mx = (x0 + x1) * 0.5
+    let my = (y0 + y1) * 0.5
+    let o = "<svg viewBox=\"0 0 48 48\" aria-hidden=\"true\">"
+    for f in show {
+        let n = f.normal()
+        let tone = if n.y > 0.6 { "a" } else if n.z > n.x { "b" } else { "c" }
+        o.push("<path class=\"$tone\" d=\"M")
+        let cs: Vec<V3> = if f.tri { [f.a, f.b, f.c] } else { [f.a, f.b, f.c, f.d] }
+        for i in 0..cs.len() {
+            let (x, y) = iso(cs[i])
+            if i > 0 { o.push("L") }
+            o.push("${dp(24.0 + (x - mx) * k2)} ${dp(24.0 + (y - my) * k2)}")
+        }
+        o.push("z\"/>")
+    }
+    o.push("</svg>")
+    o
+}
+
+fn depth_order(a: Face, b: Face, eye: V3) -> Ordering {
+    let da = a.a.add(a.b).add(a.c).add(a.d).dot(eye)
+    let db = b.a.add(b.b).add(b.c).add(b.d).dot(eye)
+    if da < db { .Less } else if da > db { .Greater } else { .Equal }
+}
+
+fn glyph(name: str) -> str {
+    let d = match name {
+        "plan" => "M8 10h26l6 6v22H8zM34 10v6h6M14 20h12v12H14zM26 26h8M20 20v-4",
+        "hammer" => "M10 12h20l6 6v4H10zM20 22l-2 18h7l-1-18",
+        "rotate" => "M38 24a14 14 0 1 1-5-10.700M34 6v9h-9",
+        "demolish" => "M12 14h24M20 14v-4h8v4M15 14l2 26h14l2-26M21 20v14M27 20v14",
+        _ => "",
+    }
+    "<svg viewBox=\"0 0 48 48\" class=\"line\" aria-hidden=\"true\"><path d=\"$d\"/></svg>"
+}
+
+pub fn cost_html(c: Cost) -> str {
+    let o = ""
+    let rows: Vec<(u32, str)> = [
+        (c.wood, "wood"), (c.stone, "stone"), (c.frags, "metal frags"), (c.hqm, "HQM"),
+        (c.gears, "gears"), (c.cloth, "cloth"), (c.fuel, "low grade"),
+    ]
+    for r in rows {
+        if r.0 > 0 { o.push("<span><b>${num(r.0)}</b> ${r.1}</span>") }
+    }
+    o
+}
+
+const BELT: [u32; 12] = [100, 101, K_DMETAL, K_GARAGE, K_DARMOR, K_HATCH, K_BARS, K_TC, K_BOX, K_BAG, K_FURN, K_DWOOD]
+const BELT_KEYS: str = "1234567890-="
+
+pub fn belt_kind(slot: u32) -> u32 { BELT[slot.to_u64()] }
+pub fn slot_of(kind: u32) -> u32 {
+    for i in 0u32..12 {
+        if belt_kind(i) == kind { return i }
+    }
+    0
+}
+
+pub fn belt_html(icons: Vec<str>, slot: u32, plan_kind: u32) -> str {
+    let o = ""
+    for i in 0u32..12 {
+        let k = belt_kind(i)
+        let on = if i == slot { " class=\"on\"" } else { "" }
+        let name = if k == 100 { "Building plan" } else if k == 101 { "Hammer" } else { kind_name(k) }
+        let pic = if k == 100 {
+            if slot == 0 { icons[plan_kind.to_u64()].clone() } else { glyph("plan") }
+        } else if k == 101 { glyph("hammer") } else { icons[k.to_u64()].clone() }
+        let at = i.to_u64()
+        o.push("<button$on data-a=\"slot:$i\" aria-label=\"$name\" title=\"$name\"><kbd>${BELT_KEYS[at..at + 1]}</kbd>$pic</button>")
+    }
+    o
+}
+
+fn ring_point(a: f32, r: f32) -> str { "${dp(300.0 + std.f32.sin(a) * r)} ${dp(300.0 - std.f32.cos(a) * r)}" }
+
+fn wedge(i: u32, n: u32, on: bool, act: str, label: str, inner: str) -> str {
+    let step = 2.0 * PI / n.to_f32()
+    let a = i.to_f32() * step
+    let g: f32 = 0.012
+    let a0 = a - step * 0.5 + g
+    let a1 = a + step * 0.5 - g
+    let cls = if on { " class=\"on\"" } else { "" }
+    let x = 300.0 + std.f32.sin(a) * 222.0
+    let y = 300.0 - std.f32.cos(a) * 222.0
+    "<g$cls data-a=\"$act\" role=\"button\" aria-label=\"$label\"><path class=\"w\" d=\"M${ring_point(a0, 165.0)}L${ring_point(a0, 285.0)}A285 285 0 0 1 ${ring_point(a1, 285.0)}L${ring_point(a1, 165.0)}A165 165 0 0 0 ${ring_point(a0, 165.0)}z\"/><g transform=\"translate(${dp(x)} ${dp(y)})\">$inner</g></g>"
+}
+
+pub fn plan_radial(icons: Vec<str>, sel: u32) -> str {
+    let o = "<svg class=\"ring\" viewBox=\"0 0 600 600\">"
+    for i in 0..PLAN_KINDS {
+        let pic = icons[i.to_u64()].replace("<svg ", "<svg x=\"-33\" y=\"-33\" width=\"66\" height=\"66\" ")
+        o.push(wedge(i, PLAN_KINDS, i == sel, "pick:$i", kind_name(i), pic))
+    }
+    o.push("</svg><div class=\"hub\"><h3>${kind_name(sel)}</h3><p>${kind_tip(sel)}</p><div class=\"price\">${cost_html(grade_cost(sel, G_TWIG))}<small>as twig</small>${cost_html(grade_cost(sel, G_STONE))}<small>to stone</small></div></div>")
+    o
+}
+
+pub const ACTS: u32 = 6
+
+pub fn act_name(a: u32) -> str {
+    match a { 0 => "Upgrade to wood", 1 => "Upgrade to stone", 2 => "Upgrade to sheet metal", 3 => "Upgrade to armored", 4 => "Rotate", _ => "Demolish" }
+}
+
+pub fn hammer_radial(sel: u32, target: Option<Piece>) -> str {
+    let o = "<svg class=\"ring\" viewBox=\"0 0 600 600\">"
+    for i in 0..ACTS {
+        let inner = if i < 4 { "<rect class=\"g${i + 1}\" x=\"-34\" y=\"-34\" width=\"68\" height=\"68\" rx=\"4\"/>" } else {
+            glyph(if i == 4 { "rotate" } else { "demolish" }).replace("<svg ", "<svg x=\"-36\" y=\"-36\" width=\"72\" height=\"72\" ")
+        }
+        o.push(wedge(i, ACTS, i == sel, "act:$i", act_name(i), inner))
+    }
+    o.push("</svg><div class=\"hub\"><h3>${act_name(sel)}</h3>")
+    match target {
+        .Some(p) => {
+            o.push("<p>${kind_name(p.kind)}</p>")
+            if sel < 4 && is_block(p.kind) {
+                if p.grade > sel { o.push("<p>Already ${std.text.ascii_lower_str(grade_name(p.grade))}.</p>") }
+                else { o.push("<div class=\"price\">${cost_html(grade_cost(p.kind, sel + 1))}</div>") }
+            }
+        }
+        .None => o.push("<p>Left-click a block to do this.</p>"),
+    }
+    o.push("</div>")
+    o
+}
+
+pub fn hit_points(k: u32, g: u32) -> u32 {
+    match k {
+        17 => 200, 18 | 21 => 250, 19 => 1000, 20 => 600, 22 => 500, 23 => 100, 24 => 300, 25 => 200, 26 => 500,
+        _ => match g { 0 => 10, 1 => 250, 2 => 500, 3 => 1000, _ => 2000 },
+    }
+}
+
+pub fn info_html(p: Piece, soft: bool) -> str {
+    let o = "<b>${kind_name(p.kind)}</b>"
+    if is_block(p.kind) { o.push("<span>${grade_name(p.grade)}</span>") }
+    o.push("<span>${num(hit_points(p.kind, p.grade))} HP</span>")
+    if is_block(p.kind) && !is_found(p.kind) {
+        o.push("<span>${(p.stab * 100.0 + 0.5).to_u32()}% stable</span>")
+    }
+    if is_edge(p.kind) { o.push(if soft { "<span class=\"soft\">soft side</span>" } else { "<span>hard side</span>" }) }
+    if is_door(p.kind) { o.push("<span><kbd>E</kbd> ${if p.want > 0.5 { "close" } else { "open" }}</span>") }
+    o
+}
+
+pub fn total_html(w: World) -> str {
+    let sum = Cost {}
+    let blocks: u32 = 0
+    let build = Cost {}
+    for p in w.ps {
+        let c = piece_cost(p.kind, p.grade)
+        sum.add(c)
+        if is_block(p.kind) {
+            blocks += 1
+            build.add(if p.grade == 0 { c } else { grade_cost(p.kind, p.grade) })
+        }
+    }
+    let rate = upkeep_rate(blocks)
+    let up = Cost {
+        wood: (build.wood * rate + 999) / 1000
+        stone: (build.stone * rate + 999) / 1000
+        frags: (build.frags * rate + 999) / 1000
+        hqm: (build.hqm * rate + 999) / 1000
+    }
+    if w.ps.len() == 0 { return "" }
+    "<h4>Spent <small>${num(w.ps.len().to_u32())} ${if w.ps.len() == 1 { "piece" } else { "pieces" }}</small></h4><div class=\"price\">${cost_html(sum)}</div><h4>Upkeep <small>per 24 hours</small></h4><div class=\"price\">${cost_html(up)}</div>"
+}
+
+pub fn raid_html(w: World, r: Raid) -> str {
+    let o = "<button class=\"x\" data-a=\"raid\" aria-label=\"Close raid check\">&times;</button><h4>Raid check</h4>"
+    if r.state == 0 {
+        o.push("<p>Place a tool cupboard first. The check finds the cheapest way to reach it.</p>")
+        return o
+    }
+    if r.state == 1 {
+        o.push("<p>The tool cupboard has to stand on a floor or foundation.</p>")
+        return o
+    }
+    if r.sulfur == 0 {
+        o.push("<p class=\"big bad\">Wide open</p><p>${if r.path.len() == 0 { "Raiders can walk or climb straight to your cupboard. Look for a missing wall, ceiling or door." } else { "Only twig stands in the way. A melee weapon breaks it." }}</p>")
+        return o
+    }
+    o.push("<p class=\"big\">${num(r.sulfur)} <small>sulfur</small></p><ol>")
+    let doors: u64 = 0
+    for i in r.path {
+        let p = w.ps[i]
+        if is_door(p.kind) { doors += 1 }
+        let tier = if is_block(p.kind) { "${grade_name(p.grade)} ${std.text.ascii_lower_str(kind_name(p.kind))}" } else { kind_name(p.kind) }
+        o.push("<li><b>$tier</b><span>${raid_tool(p.kind, p.grade)}</span></li>")
+    }
+    o.push("</ol><p>${if doors == r.path.len() { "The cheapest way in is all doors. Stronger doors, or one more between outside and the cupboard, help most." } else if doors == 0 { "Raiders go through your walls. Add honeycomb or upgrade the pieces in red." } else { "A mix of doors and walls. Fix the cheapest red piece first." }}</p>")
+    o
+}
+
+pub fn medal(t: f32, gold: f32) -> str {
+    if t <= gold { "Gold" } else if t <= gold * 1.6 { "Silver" } else if t <= gold * 2.6 { "Bronze" } else { "Finished" }
+}

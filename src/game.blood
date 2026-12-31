@@ -1,0 +1,637 @@
+/// The game itself: input, building, drills and drawing a frame.
+namespace yard
+
+pub const MODE_HOME: u32 = 0
+pub const MODE_FREE: u32 = 1
+pub const MODE_DRILL: u32 = 2
+
+pub const PANEL_NONE: u32 = 0
+pub const PANEL_HOME: u32 = 1
+pub const PANEL_PAUSE: u32 = 2
+pub const PANEL_DONE: u32 = 3
+
+const SND_PLACE: u32 = 0
+const SND_UPGRADE: u32 = 1
+const SND_NO: u32 = 2
+const SND_DONE: u32 = 3
+const SND_FALL: u32 = 4
+
+pub struct Game {
+    pub shapes: Shapes
+    pub world: World
+    pub me: Player
+    pub plans: Vec<Plan>
+    pub icons: Vec<str>
+    pub mode: u32
+    pub panel: u32
+    pub slot: u32
+    pub plan_kind: u32
+    pub act: u32
+    pub rot: u32
+    pub keys: Vec<str>
+    pub stick_x: f32
+    pub stick_z: f32
+    pub ring: bool
+    pub ring_x: f32
+    pub ring_y: f32
+    pub ghost: Ghost
+    pub hover: Hit
+    pub undo: Vec<Vec<Piece>>
+    /// The free-build base, put aside during a drill.
+    pub kept: Vec<Piece>
+    /// Working on a shared or finished-drill base, which must not overwrite the saved one.
+    pub guest: bool
+    pub drill: u64
+    pub guided: bool
+    pub upgrades: bool
+    pub prog: Progress
+    pub clock: f32
+    pub started: bool
+    pub new_best: bool
+    pub peeks: u32
+    pub best: Vec<f32>
+    pub raid_on: bool
+    pub raid: Raid
+    pub sens: f32
+    pub fov: f32
+    pub vol: f32
+    pub time: f32
+    pub toast: str
+    pub toast_t: f32
+    pub ui: Vec<str>
+    pub hud_t: f32
+    pub bump: f32
+}
+
+fn no_ghost() -> Ghost { Ghost { found: false, valid: false, x: piece(0, 0, v3(0.0, 0.0, 0.0), 0.0), score: 0.0 } }
+
+pub fn Game.new() -> Game {
+    let shapes = Shapes.new()
+    let icons: Vec<str> = []
+    for k in 0..KINDS { icons.push(icon(shapes, k)) }
+    let plans = all_plans()
+    let n = plans.len()
+    Game {
+        shapes: shapes, world: World { ps: [] }
+        me: Player { p: v3(0.0, 0.0, 9.0), v: v3(0.0, 0.0, 0.0), yaw: PI, pitch: -0.1, ground: true, fly: false, eye: 1.62 }
+        plans: plans, icons: icons, mode: MODE_HOME, panel: PANEL_HOME, slot: 0, plan_kind: 0, act: 1, rot: 0
+        keys: [], stick_x: 0.0, stick_z: 0.0, ring: false, ring_x: 0.0, ring_y: 0.0
+        ghost: no_ghost(), hover: Hit { ok: false, t: 0.0, idx: 0, n: v3(0.0, 1.0, 0.0) }
+        undo: [], kept: [], guest: false, drill: 0, guided: true, upgrades: true
+        prog: Progress { state: [], done: 0, extra: 0, strays: [], flipped: 0, stage: 0, left: 0, next: KINDS }
+        clock: 0.0, started: false, new_best: false, peeks: 0, best: Vec.filled<f32>(n * 4, 0.0)
+        raid_on: false, raid: Raid { state: 0, sulfur: 0, path: [] }
+        sens: 100.0, fov: 78.0, vol: 60.0, time: 0.0, toast: "", toast_t: 0.0
+        ui: Vec.filled<str>(U_COUNT, "?"), hud_t: 0.0, bump: 0.0
+    }
+}
+
+pub fn Game.best_at(g: Game, i: u64) -> u64 { i * 4 + (if g.guided { 0 } else { 1 }) + (if g.upgrades { 0 } else { 2 }) }
+
+pub fn Game.playing(g: Game) -> bool { g.panel == PANEL_NONE }
+
+fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s) }
+
+fn Game.show(mut g: Game, slot: u64, html: str) needs { Host } {
+    if g.ui[slot] == html { return }
+    Host.html(bytes(ui_id(slot)), bytes(html))
+    g.ui[slot] = html.clone()
+}
+
+fn Game.say(mut g: Game, s: str) {
+    g.toast = s.clone()
+    g.toast_t = 2.6
+}
+
+fn Game.play(g: Game, id: u32) needs { Host } {
+    Host.play(id, g.vol / 100.0, 0.92 + 0.16 * dice((g.time * 60.0).to_u32()))
+}
+
+// ── Starting and stopping ─────────────────────────────────────────────────────────────────────
+
+fn Game.set_panel(mut g: Game, p: u32) needs { Host } {
+    g.panel = p
+    g.ring = false
+    g.keys.clear()
+    g.stick_x = 0.0
+    g.stick_z = 0.0
+    Host.mark(bytes("app"), bytes("playing"), if p == PANEL_NONE { 1 } else { 0 })
+    Host.mark(bytes("app"), bytes("athome"), if p == PANEL_HOME { 1 } else { 0 })
+    Host.lock(if p == PANEL_NONE { 1 } else { 0 })
+    g.hud_t = 0.0
+}
+
+/// The start screen shows the biggest blueprint, finished.
+pub fn Game.go_home(mut g: Game) needs { Host } {
+    if g.mode == MODE_FREE && !g.guest { g.kept = g.world.ps.clone() }
+    g.mode = MODE_HOME
+    g.raid_on = false
+    g.hover.ok = false
+    g.undo.clear()
+    g.world.ps = show_base()
+    g.world.settle()
+    g.set_panel(PANEL_HOME)
+}
+
+fn Game.spawn(mut g: Game) {
+    g.me.p = v3(1.5, 0.0, 9.5)
+    g.me.v = v3(0.0, 0.0, 0.0)
+    g.me.yaw = PI + 0.12
+    g.me.pitch = -0.12
+    g.me.fly = false
+    g.slot = 0
+    g.plan_kind = 0
+    g.rot = 0
+}
+
+fn Game.go_free(mut g: Game, move ps: Vec<Piece>, guest: bool) needs { Host } {
+    g.mode = MODE_FREE
+    Host.mark(bytes("app"), bytes("memory"), 0)
+    g.guest = guest && g.kept.len() > 0
+    g.world.ps = ps
+    g.world.settle()
+    g.undo.clear()
+    g.spawn()
+    g.changed()
+    g.set_panel(PANEL_NONE)
+}
+
+fn Game.go_drill(mut g: Game, i: u64) needs { Host } {
+    if i >= g.plans.len() { return }
+    if g.mode == MODE_FREE && !g.guest { g.kept = g.world.ps.clone() }
+    g.mode = MODE_DRILL
+    g.drill = i
+    let first = g.plans[i].ps[0]
+    first.grade = 0
+    g.world.ps = [first]
+    g.world.settle()
+    g.undo.clear()
+    g.clock = 0.0
+    g.started = false
+    g.new_best = false
+    g.peeks = 0
+    g.raid_on = false
+    g.spawn()
+    g.changed()
+    Host.mark(bytes("app"), bytes("memory"), if g.guided { 0 } else { 1 })
+    g.set_panel(PANEL_NONE)
+}
+
+fn Game.finish(mut g: Game) needs { Host } {
+    let at = g.best_at(g.drill)
+    g.new_best = g.best[at] <= 0.0 || g.clock < g.best[at]
+    if g.new_best { g.best[at] = g.clock }
+    let s = ""
+    for t in g.best {
+        std.text.push_f32(mut s, t, 1)
+        s.push(",")
+    }
+    Host.save(bytes("best"), bytes(s))
+    g.play(SND_DONE)
+    g.set_panel(PANEL_DONE)
+}
+
+// ── Building ──────────────────────────────────────────────────────────────────────────────────
+
+fn Game.remember(mut g: Game) {
+    g.undo.push(g.world.ps.clone())
+    if g.undo.len() > 80 { let _ = try g.undo.remove(0) }
+}
+
+/// Call after any change to the pieces.
+fn Game.changed(mut g: Game) needs { Host } {
+    g.hud_t = 0.0
+    // Whatever the crosshair was on may be gone; the next frame looks again.
+    g.hover.ok = false
+    g.ghost.found = false
+    for p in mut g.world.ps { p.tint = 0.0 }
+    if g.mode == MODE_FREE && !g.guest { Host.save(bytes("base"), bytes(encode_base(g.world.ps))) }
+    if g.mode == MODE_DRILL {
+        g.prog = g.world.compare(g.plans[g.drill], g.upgrades)
+        g.mark_drill()
+        if g.prog.done == g.plans[g.drill].ps.len().to_u32() && g.started && g.panel == PANEL_NONE { g.finish() }
+    }
+    if g.raid_on {
+        g.raid = g.world.raid()
+        for i in g.raid.path { g.world.ps[i].tint = 5.0 }
+    }
+}
+
+/// Red for strays and walls facing the wrong way, blue for blocks still to upgrade.
+fn Game.mark_drill(mut g: Game) {
+    for j in g.prog.strays { g.world.ps[j].tint = 5.0 }
+    for i in 0..g.prog.state.len() {
+        let want = g.plans[g.drill].ps[i]
+        let st = g.prog.state[i]
+        if st != P_FLIPPED && !(st == P_LOW && g.prog.stage == 102) { continue }
+        for p in mut g.world.ps {
+            if same_place(want, p) { p.tint = if st == P_FLIPPED { 5.0 } else { 4.0 } }
+        }
+    }
+}
+
+fn Game.place(mut g: Game) needs { Host } {
+    if g.slot == 1 {
+        g.hammer()
+        return
+    }
+    if !g.ghost.found || !g.ghost.valid || g.world.ps.len() >= MAX_PIECES {
+        g.play(SND_NO)
+        return
+    }
+    g.remember()
+    g.world.ps.push(g.ghost.x)
+    g.world.settle()
+    g.started = true
+    g.bump = 1.0
+    g.play(SND_PLACE)
+    g.changed()
+}
+
+fn Game.hammer(mut g: Game) needs { Host } {
+    if !g.hover.ok || g.hover.t > 5.0 {
+        g.play(SND_NO)
+        return
+    }
+    let i = g.hover.idx
+    let p = g.world.ps[i]
+    g.bump = 1.0
+    if g.act < 4 {
+        if !is_block(p.kind) || p.grade > g.act {
+            g.play(SND_NO)
+            return
+        }
+        g.remember()
+        g.world.ps[i].grade = g.act + 1
+        g.play(SND_UPGRADE)
+    } else if g.act == 4 {
+        if is_found(p.kind) || is_floor(p.kind) {
+            g.play(SND_NO)
+            return
+        }
+        g.remember()
+        let half = is_edge(p.kind) || is_door(p.kind) || p.kind == K_BARS
+        g.world.ps[i].yaw = p.yaw + (if half { PI } else { PI / 2.0 })
+        g.play(SND_PLACE)
+    } else {
+        g.remember()
+        let _ = try g.world.ps.remove(i)
+        let fell = g.world.settle()
+        if fell > 0 { g.say("$fell more ${if fell == 1 { "piece" } else { "pieces" }} fell. Press Z to undo.") }
+        g.play(SND_FALL)
+    }
+    g.started = true
+    g.changed()
+}
+
+fn Game.take_back(mut g: Game) needs { Host } {
+    let .Ok(ps) = try g.undo.pop() else {
+        g.play(SND_NO)
+        return
+    }
+    g.world.ps = ps
+    g.world.settle()
+    g.play(SND_PLACE)
+    g.changed()
+}
+
+fn Game.use_door(mut g: Game) needs { Host } {
+    if !g.hover.ok {
+        // An open door has nothing to aim at, so take the nearest one in front.
+        let best: f32 = 3.2
+        for i in 0..g.world.ps.len() {
+            let p = g.world.ps[i]
+            let d = p.p.add(v3(0.0, 1.1, 0.0)).sub(g.me.eye_at())
+            if is_door(p.kind) && p.open > 0.6 && d.len() < best && d.dot(g.me.dir()) > 0.0 {
+                best = d.len()
+                g.hover = Hit { ok: true, t: best, idx: i, n: v3(0.0, 1.0, 0.0) }
+            }
+        }
+    }
+    if !g.hover.ok || !is_door(g.world.ps[g.hover.idx].kind) { return }
+    let w = g.world.ps[g.hover.idx].want
+    g.world.ps[g.hover.idx].want = 1.0 - w
+    g.play(SND_PLACE)
+    g.hud_t = 0.0
+}
+
+// ── Input ─────────────────────────────────────────────────────────────────────────────────────
+
+fn tail_num(s: str) -> u32 {
+    let at = s.find(":") ?? s.len()
+    if at + 1 >= s.len() { return 0 }
+    let n = std.num.parse_u64(s[at + 1..s.len()]) ?? 0
+    if n > 9999 { 0 } else { n.to_u32() }
+}
+
+/// A click on anything in the HTML.
+pub fn Game.action(mut g: Game, a: str) needs { Host } {
+    let n = tail_num(a)
+    let verb = s_before(a)
+    match verb {
+        "free" => {
+            let ps = g.kept.clone()
+            g.go_free(move ps, false)
+        }
+        "drill" => g.go_drill(n.to_u64()),
+        "again" => {
+            let i = g.drill
+            g.go_drill(i)
+        }
+        "next" => {
+            let i = g.drill + 1
+            g.go_drill(i)
+        }
+        "keep" => {
+            let ps = g.world.ps.clone()
+            g.go_free(move ps, true)
+        }
+        "resume" => g.set_panel(PANEL_NONE),
+        "pause" => g.set_panel(PANEL_PAUSE),
+        "home" => g.go_home(),
+        "guided" => g.guided = n == 0,
+        "ups" => g.upgrades = n == 0,
+        "slot" => {
+            if n < 12 {
+                g.slot = n
+                g.rot = 0
+            }
+        }
+        "ring" => g.ring = !g.ring && g.slot < 2,
+        "pick" => {
+            if n < PLAN_KINDS { g.plan_kind = n }
+            g.ring = false
+        }
+        "act" => {
+            if n < ACTS { g.act = n }
+            g.ring = false
+            g.hammer()
+        }
+        "place" => g.place(),
+        "rot" => g.rot += 1,
+        "use" => g.use_door(),
+        "undo" => g.take_back(),
+        "fly" => g.fly_switch(),
+        "raid" => {
+            g.raid_on = !g.raid_on
+            g.changed()
+        }
+        "adopt" => {
+            g.guest = false
+            g.changed()
+            g.say("Saved as your base.")
+            g.set_panel(PANEL_NONE)
+        }
+        "clear" => {
+            g.remember()
+            g.world.ps.clear()
+            g.changed()
+            g.say("Yard cleared. Press Z to undo.")
+            g.set_panel(PANEL_NONE)
+        }
+        "all" => {
+            if n >= 1 && n <= 4 {
+                g.remember()
+                for p in mut g.world.ps {
+                    if is_block(p.kind) { p.grade = n }
+                }
+                g.play(SND_UPGRADE)
+                g.changed()
+                g.set_panel(PANEL_NONE)
+            }
+        }
+        "share" => {
+            Host.share(bytes(encode_base(g.world.ps)))
+            g.set_panel(PANEL_NONE)
+        }
+        _ => {}
+    }
+    g.hud_t = 0.0
+}
+
+fn s_before(a: str) -> str {
+    let at = a.find(":") ?? a.len()
+    a[0..at]
+}
+
+fn Game.fly_switch(mut g: Game) {
+    g.me.fly = !g.me.fly
+    g.me.v = v3(0.0, 0.0, 0.0)
+    g.say(if g.me.fly { "Flying" } else { "Walking" })
+}
+
+pub fn Game.held(g: Game, code: str) -> bool {
+    for k in g.keys { if k == code { return true } }
+    false
+}
+
+pub fn Game.key(mut g: Game, code: str, down: bool) needs { Host } {
+    if !down {
+        g.keys.retain { k => k != code }
+        return
+    }
+    if g.held(code) { return }
+    if !g.playing() {
+        if code == "Escape" && g.panel == PANEL_PAUSE { g.set_panel(PANEL_NONE) }
+        return
+    }
+    g.keys.push(code.clone())
+    match code {
+        "Escape" | "KeyP" => g.set_panel(PANEL_PAUSE),
+        "KeyR" => g.rot += 1,
+        "KeyF" => g.fly_switch(),
+        "KeyE" => g.use_door(),
+        "KeyZ" => g.take_back(),
+        "KeyT" => g.action("raid"),
+        "KeyG" => { if g.mode == MODE_DRILL && !g.guided { g.peeks += 1 } }
+        "Digit1" => g.action("slot:0"),
+        "Digit2" => g.action("slot:1"),
+        "Digit3" => g.action("slot:2"),
+        "Digit4" => g.action("slot:3"),
+        "Digit5" => g.action("slot:4"),
+        "Digit6" => g.action("slot:5"),
+        "Digit7" => g.action("slot:6"),
+        "Digit8" => g.action("slot:7"),
+        "Digit9" => g.action("slot:8"),
+        "Digit0" => g.action("slot:9"),
+        "Minus" => g.action("slot:10"),
+        "Equal" => g.action("slot:11"),
+        _ => {}
+    }
+}
+
+pub fn Game.look(mut g: Game, dx: f32, dy: f32) {
+    if !g.playing() { return }
+    if g.ring {
+        g.ring_x += dx
+        g.ring_y += dy
+        let l = std.f32.sqrt(g.ring_x * g.ring_x + g.ring_y * g.ring_y)
+        if l > 90.0 {
+            g.ring_x *= 90.0 / l
+            g.ring_y *= 90.0 / l
+        }
+        if l > 26.0 {
+            let n: u32 = if g.slot == 0 { PLAN_KINDS } else { ACTS }
+            let turn = std.f32.atan2(g.ring_x, -g.ring_y) / (2.0 * PI) + 1.0
+            let i = std.f32.round(turn * n.to_f32()).to_u32() % n
+            if g.slot == 0 { g.plan_kind = i } else { g.act = i }
+        }
+        g.hud_t = fmin(g.hud_t, 0.02)
+        return
+    }
+    let k = g.sens / 100.0 * 0.0022
+    g.me.yaw -= dx * k
+    if g.me.yaw > PI { g.me.yaw -= 2.0 * PI }
+    if g.me.yaw < -PI { g.me.yaw += 2.0 * PI }
+    g.me.pitch = clampf(g.me.pitch - dy * k, -1.54, 1.54)
+}
+
+/// Button 0 is left, 2 is right.
+pub fn Game.press(mut g: Game, button: u32, down: bool) needs { Host } {
+    if !g.playing() { return }
+    if button == 2 && g.slot < 2 {
+        if !down && g.ring && g.slot == 1 && g.ring_x * g.ring_x + g.ring_y * g.ring_y > 676.0 {
+            g.ring = false
+            g.hammer()
+        }
+        g.ring = down
+        g.ring_x = 0.0
+        g.ring_y = 0.0
+        g.hud_t = 0.0
+    }
+    if button == 0 && down {
+        if g.ring { g.ring = false } else { g.place() }
+        g.hud_t = 0.0
+    }
+}
+
+pub fn Game.wheel(mut g: Game, d: f32) needs { Host } {
+    if !g.playing() || g.ring { return }
+    g.slot = (g.slot + (if d > 0.0 { 1 } else { 11 })) % 12
+    g.rot = 0
+    g.hud_t = 0.0
+}
+
+pub fn Game.set(mut g: Game, name: str, v: f32) needs { Host } {
+    if !std.f32.is_finite(v) { return }
+    match name {
+        "sens" => g.sens = clampf(v, 10.0, 300.0),
+        "fov" => g.fov = clampf(v, 60.0, 100.0),
+        "vol" => g.vol = clampf(v, 0.0, 100.0),
+        _ => {}
+    }
+    Host.save(bytes("set"), bytes("${g.sens.to_u32()},${g.fov.to_u32()},${g.vol.to_u32()}"))
+}
+
+/// Something saved on an earlier visit, or a shared link.
+pub fn Game.load(mut g: Game, key: str, val: str) needs { Host } {
+    match key {
+        "base" => { if decode_base(val) is .Some(ps) { g.kept = ps } }
+        "link" => {
+            if decode_base(val) is .Some(ps) {
+                g.go_free(move ps, true)
+                g.set_panel(PANEL_PAUSE)
+                g.say("Opened a shared base.")
+            } else { g.say("That share link is damaged.") }
+        }
+        "copied" => g.say(if val == "yes" { "Link copied. Anyone who opens it gets this base." } else { "Copy was blocked. The link is in your address bar." }),
+        "best" => {
+            let i: u64 = 0
+            for part in val.split(",") {
+                let t = (std.num.parse_f64(part) ?? 0.0).to_f32()
+                if i < g.best.len() && t > 0.0 && t < 100000.0 { g.best[i] = t }
+                i += 1
+            }
+        }
+        "set" => {
+            let v = val.split(",")
+            if v.len() == 3 {
+                g.sens = clampf((std.num.parse_f64(v[0]) ?? 100.0).to_f32(), 10.0, 300.0)
+                g.fov = clampf((std.num.parse_f64(v[1]) ?? 78.0).to_f32(), 60.0, 100.0)
+                g.vol = clampf((std.num.parse_f64(v[2]) ?? 60.0).to_f32(), 0.0, 100.0)
+            }
+        }
+        _ => {}
+    }
+}
+
+// ── Each frame ────────────────────────────────────────────────────────────────────────────────
+
+fn Game.soft_side(g: Game) -> bool {
+    let p = g.world.ps[g.hover.idx]
+    g.me.eye_at().sub(p.p).dot(heading(p.yaw)) < 0.0
+}
+
+fn Game.hud(mut g: Game) needs { Host } {
+    g.show(U_TOAST, if g.toast_t > 0.0 { g.toast.clone() } else { "" })
+    let panel = match g.panel { 1 => g.home_html(), 2 => g.pause_html(), 3 => g.done_html(), _ => "" }
+    g.show(U_PANEL, panel)
+    if g.mode == MODE_HOME { return }
+    let mode = g.mode_html()
+    g.show(U_MODE, mode)
+    let cost = total_html(g.world)
+    g.show(U_COST, cost)
+    let belt = belt_html(g.icons, g.slot, g.plan_kind)
+    g.show(U_BELT, belt)
+    let near_hit = g.hover.ok && g.hover.t < 6.0
+    let ring = if !g.ring { "" } else if g.slot == 0 { plan_radial(g.icons, g.plan_kind) } else {
+        hammer_radial(g.act, if near_hit { Option.Some(g.world.ps[g.hover.idx]) } else { Option<Piece>.None })
+    }
+    g.show(U_RADIAL, ring)
+    let info = if g.ghost.found && !g.ghost.valid && !g.ring {
+        if is_loose(g.ghost.x.kind) { "<span class=\"soft\">No room here</span>" } else { "<span class=\"soft\">Not enough support here</span>" }
+    } else if near_hit && !g.ring { info_html(g.world.ps[g.hover.idx], g.soft_side()) } else { "" }
+    g.show(U_INFO, info)
+    let raid = if g.raid_on { raid_html(g.world, g.raid) } else { "" }
+    g.show(U_RAID, raid)
+}
+
+pub fn Game.tick(mut g: Game, dt_in: f32, w: f32, h: f32) needs { Host } {
+    let dt = clampf(dt_in, 0.0, 0.1)
+    g.time += dt
+    g.toast_t -= dt
+    g.hud_t -= dt
+    g.bump = fmax(0.0, g.bump - dt * 6.0)
+    for p in mut g.world.ps {
+        if p.open != p.want { p.open = if p.want > p.open { fmin(p.want, p.open + dt * 2.8) } else { fmax(p.want, p.open - dt * 2.8) } }
+    }
+    if g.playing() {
+        if g.mode == MODE_DRILL && g.started { g.clock += dt }
+        let wish = Wish {
+            x: g.axis("KeyD", "KeyA", "ArrowRight", "ArrowLeft") + g.stick_x
+            z: g.axis("KeyW", "KeyS", "ArrowUp", "ArrowDown") + g.stick_z
+            up: g.held("Space"), down: g.held("KeyC") || g.held("ControlLeft")
+            fast: g.held("ShiftLeft") || std.f32.abs(g.stick_x) + std.f32.abs(g.stick_z) > 0.95
+        }
+        // Small steps, so a slow frame can't carry anyone through a wall.
+        let left = dt
+        while left > 0.0001 {
+            let s = fmin(left, 0.0125)
+            g.me.step(g.world, g.shapes, wish, s)
+            left -= s
+        }
+        g.point()
+    }
+    if g.hud_t <= 0.0 {
+        g.hud()
+        g.hud_t = 0.1
+    }
+    g.draw(w, h)
+}
+
+fn Game.axis(g: Game, a: str, b: str, c: str, d: str) -> f32 {
+    (if g.held(a) || g.held(c) { 1.0 } else { 0.0 }) - (if g.held(b) || g.held(d) { 1.0 } else { 0.0 })
+}
+
+/// Works out what the crosshair is on and where the held piece would go.
+fn Game.point(mut g: Game) {
+    let eye = g.me.eye_at()
+    let dir = g.me.dir()
+    g.hover = g.world.ray(g.shapes, eye, dir, 6.5)
+    if g.slot == 1 {
+        g.ghost.found = false
+        return
+    }
+    let kind = if g.slot == 0 { g.plan_kind } else { belt_kind(g.slot) }
+    g.ghost = g.world.aim(g.shapes, kind, eye, dir, g.me.yaw, g.rot)
+}

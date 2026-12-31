@@ -1,0 +1,273 @@
+/// Pieces, costs and the maths every other file leans on.
+namespace yard
+
+pub const PI: f32 = 3.14159265
+pub const WALL_H: f32 = 3.0
+/// Height of a foundation's top above flat ground.
+pub const BASE_Y: f32 = 0.75
+/// Triangle centre to the middle of an edge (side 3 m).
+pub const TRI_IN: f32 = 0.8660254
+
+pub const K_FOUND: u32 = 0
+pub const K_TRIFOUND: u32 = 1
+pub const K_STEPS: u32 = 2
+pub const K_WALL: u32 = 3
+pub const K_DOORWAY: u32 = 4
+pub const K_WINDOW: u32 = 5
+pub const K_FRAME: u32 = 6
+pub const K_HALF: u32 = 7
+pub const K_LOW: u32 = 8
+pub const K_FLOOR: u32 = 9
+pub const K_TRIFLOOR: u32 = 10
+pub const K_FFRAME: u32 = 11
+pub const K_TRIFRAME: u32 = 12
+pub const K_STAIRL: u32 = 13
+pub const K_STAIRU: u32 = 14
+pub const K_ROOF: u32 = 15
+pub const K_RAMP: u32 = 16
+/// Everything below this is on the building plan.
+pub const PLAN_KINDS: u32 = 17
+pub const K_DWOOD: u32 = 17
+pub const K_DMETAL: u32 = 18
+pub const K_DARMOR: u32 = 19
+pub const K_GARAGE: u32 = 20
+pub const K_HATCH: u32 = 21
+pub const K_BARS: u32 = 22
+pub const K_TC: u32 = 23
+pub const K_BOX: u32 = 24
+pub const K_BAG: u32 = 25
+pub const K_FURN: u32 = 26
+pub const KINDS: u32 = 27
+/// Scenery meshes share the piece pipeline.
+pub const K_TREE: u32 = 27
+pub const K_ROCK: u32 = 28
+pub const K_GRASS: u32 = 29
+pub const K_LAND: u32 = 30
+pub const MESHES: u32 = 31
+
+pub const G_TWIG: u32 = 0
+pub const G_WOOD: u32 = 1
+pub const G_STONE: u32 = 2
+pub const G_METAL: u32 = 3
+pub const G_HQM: u32 = 4
+
+@derive(Copy)
+pub struct V3 { pub x: f32, pub y: f32, pub z: f32 }
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x: x, y: y, z: z } }
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn V3.mul(a: V3, k: f32) -> V3 { v3(a.x * k, a.y * k, a.z * k) }
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn V3.cross(a: V3, b: V3) -> V3 {
+    v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+pub fn V3.len(a: V3) -> f32 { std.f32.sqrt(a.dot(a)) }
+pub fn V3.norm(a: V3) -> V3 {
+    let l = a.len()
+    if l < 0.00001 { v3(0.0, 1.0, 0.0) } else { a.mul(1.0 / l) }
+}
+/// Turn about the vertical axis: yaw 0 looks along +z, yaw 90 along +x.
+pub fn V3.turn(a: V3, yaw: f32) -> V3 {
+    let c = std.f32.cos(yaw)
+    let s = std.f32.sin(yaw)
+    v3(a.x * c + a.z * s, a.y, a.z * c - a.x * s)
+}
+pub fn heading(yaw: f32) -> V3 { v3(std.f32.sin(yaw), 0.0, std.f32.cos(yaw)) }
+pub fn rad(deg: f32) -> f32 { deg * PI / 180.0 }
+pub fn fmin(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+pub fn fmax(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 { fmax(lo, fmin(hi, x)) }
+pub fn near(a: V3, b: V3, r: f32) -> bool {
+    std.f32.abs(a.y - b.y) < r && std.f32.abs(a.x - b.x) < r && std.f32.abs(a.z - b.z) < r
+}
+/// Smallest angle between two yaws, 0..PI.
+pub fn yaw_gap(a: f32, b: f32) -> f32 { std.f32.acos(clampf(std.f32.cos(a - b), -1.0, 1.0)) }
+
+@derive(Copy)
+pub struct Piece {
+    pub kind: u32
+    pub grade: u32
+    pub p: V3
+    pub yaw: f32
+    /// Doors: how far open now, and where they are heading.
+    pub open: f32
+    pub want: f32
+    pub stab: f32
+    pub tint: f32
+}
+
+pub fn piece(kind: u32, grade: u32, p: V3, yaw: f32) -> Piece {
+    Piece { kind: kind, grade: grade, p: p, yaw: yaw, open: 0.0, want: 0.0, stab: 1.0, tint: 0.0 }
+}
+
+pub fn is_tri(k: u32) -> bool { k == K_TRIFOUND || k == K_TRIFLOOR || k == K_TRIFRAME }
+pub fn is_found(k: u32) -> bool { k == K_FOUND || k == K_TRIFOUND }
+pub fn is_floor(k: u32) -> bool { k >= K_FLOOR && k <= K_TRIFRAME }
+pub fn is_tile(k: u32) -> bool { is_found(k) || is_floor(k) }
+pub fn is_edge(k: u32) -> bool { k >= K_WALL && k <= K_LOW }
+pub fn is_stairs(k: u32) -> bool { k == K_STAIRL || k == K_STAIRU }
+pub fn is_door(k: u32) -> bool { k >= K_DWOOD && k <= K_HATCH }
+pub fn is_block(k: u32) -> bool { k < PLAN_KINDS }
+pub fn is_loose(k: u32) -> bool { k >= K_TC && k < KINDS }
+pub fn sides(k: u32) -> u32 { if is_tri(k) { 3 } else { 4 } }
+pub fn edge_h(k: u32) -> f32 {
+    if k == K_HALF { 1.5 } else if k == K_LOW { 1.0 } else { WALL_H }
+}
+
+/// The middle of a tile's edge, and the yaw pointing out through it.
+@derive(Copy)
+pub struct Edge { pub m: V3, pub a: f32 }
+
+pub fn tile_edge(t: Piece, i: u32) -> Edge {
+    let tri = is_tri(t.kind)
+    let a = t.yaw + i.to_f32() * (if tri { 2.0 * PI / 3.0 } else { PI / 2.0 })
+    let r: f32 = if tri { TRI_IN } else { 1.5 }
+    Edge { m: t.p.add(heading(a).mul(r)), a: a }
+}
+
+pub fn kind_name(k: u32) -> str {
+    match k {
+        0 => "Foundation",
+        1 => "Triangle foundation",
+        2 => "Foundation steps",
+        3 => "Wall",
+        4 => "Doorway",
+        5 => "Window",
+        6 => "Wall frame",
+        7 => "Half wall",
+        8 => "Low wall",
+        9 => "Floor",
+        10 => "Triangle floor",
+        11 => "Floor frame",
+        12 => "Triangle floor frame",
+        13 => "L stairs",
+        14 => "U stairs",
+        15 => "Roof",
+        16 => "Ramp",
+        17 => "Wooden door",
+        18 => "Sheet metal door",
+        19 => "Armored door",
+        20 => "Garage door",
+        21 => "Ladder hatch",
+        22 => "Metal window bars",
+        23 => "Tool cupboard",
+        24 => "Large wood box",
+        25 => "Sleeping bag",
+        26 => "Furnace",
+        _ => "",
+    }
+}
+
+pub fn kind_tip(k: u32) -> str {
+    match k {
+        0 => "Where every base starts. Snaps to other foundations.",
+        1 => "Half the price of a square. Used for airlocks and honeycomb.",
+        2 => "Lets you walk up without jumping.",
+        3 => "Hard side faces out. Press R to flip it.",
+        4 => "Takes a single door.",
+        5 => "Takes window bars.",
+        6 => "Takes a garage door.",
+        7 => "Two of these stack to a full wall.",
+        8 => "Waist-high cover for a roof.",
+        9 => "Goes on top of walls or next to another floor.",
+        10 => "Ceiling for triangle rooms.",
+        11 => "Takes a ladder hatch.",
+        12 => "An open triangle ceiling.",
+        13 => "Turns one corner. Press R to rotate.",
+        14 => "Doubles back on itself. Press R to rotate.",
+        15 => "Snaps to the top of a wall and slopes inward.",
+        16 => "A slope from the foundation to the ground.",
+        _ => "",
+    }
+}
+
+pub fn grade_name(g: u32) -> str {
+    match g { 0 => "Twig", 1 => "Wood", 2 => "Stone", 3 => "Sheet metal", _ => "Armored" }
+}
+
+/// Price of a block compared with a full wall, in percent.
+pub fn cost_pct(k: u32) -> u32 {
+    match k {
+        0 | 3 | 13 | 14 | 15 | 16 => 100,
+        4 | 5 => 70,
+        10 | 12 => 25,
+        _ => 50,
+    }
+}
+
+@derive(Copy)
+pub struct Cost {
+    pub wood: u32 = 0
+    pub stone: u32 = 0
+    pub frags: u32 = 0
+    pub hqm: u32 = 0
+    pub gears: u32 = 0
+    pub cloth: u32 = 0
+    pub fuel: u32 = 0
+}
+
+pub fn Cost.add(mut a: Cost, b: Cost) {
+    a.wood += b.wood
+    a.stone += b.stone
+    a.frags += b.frags
+    a.hqm += b.hqm
+    a.gears += b.gears
+    a.cloth += b.cloth
+    a.fuel += b.fuel
+}
+
+fn part_of(full: u32, pct: u32) -> u32 { (full * pct + 99) / 100 }
+
+/// Price of one upgrade step (or, for twig, of placing the block).
+pub fn grade_cost(k: u32, g: u32) -> Cost {
+    let pct = cost_pct(k)
+    match g {
+        0 => Cost { wood: part_of(50, pct) },
+        1 => Cost { wood: part_of(200, pct) },
+        2 => Cost { stone: part_of(300, pct) },
+        3 => Cost { frags: part_of(200, pct) },
+        _ => Cost { hqm: part_of(25, pct) },
+    }
+}
+
+/// Everything spent on a piece: twig first, then the tier it was upgraded to.
+pub fn piece_cost(k: u32, g: u32) -> Cost {
+    if is_block(k) {
+        let c = grade_cost(k, G_TWIG)
+        if g > 0 { c.add(grade_cost(k, g)) }
+        return c
+    }
+    match k {
+        17 => Cost { wood: 300 },
+        18 => Cost { frags: 150 },
+        19 => Cost { hqm: 20, gears: 5 },
+        20 => Cost { frags: 300, gears: 2 },
+        21 => Cost { frags: 300, gears: 3 },
+        22 => Cost { frags: 25 },
+        23 => Cost { wood: 1000 },
+        24 => Cost { wood: 250, frags: 50 },
+        25 => Cost { cloth: 30 },
+        26 => Cost { stone: 200, wood: 100, fuel: 50 },
+        _ => Cost {},
+    }
+}
+
+/// Daily upkeep rate for a base of `n` blocks, in tenths of a percent.
+/// Brackets: first 15 blocks 10%, next 50 15%, next 125 20%, the rest 33.3%.
+pub fn upkeep_rate(n: u32) -> u32 {
+    if n == 0 { return 0 }
+    let left = n
+    let sum: u32 = 0
+    let a = if left > 15 { 15 } else { left }
+    sum += a * 100
+    left -= a
+    let b = if left > 50 { 50 } else { left }
+    sum += b * 150
+    left -= b
+    let c = if left > 125 { 125 } else { left }
+    sum += c * 200
+    left -= c
+    sum += left * 333
+    sum / n
+}

@@ -1,0 +1,12 @@
+/// Base Yard: a browser yard for practicing Rust base building. All game code is Blood.
+Package {
+    name: "base_yard"
+    src: "src"
+    entry: "yard.by_boot"
+    caps: []
+    test_caps: []
+    ffi: Ffi {
+        symbols: ["by_*", "h_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}

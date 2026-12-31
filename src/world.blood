@@ -1,0 +1,364 @@
+/// The yard's pieces: aiming, snapping, support and collapse.
+namespace yard
+
+pub struct World { pub ps: Vec<Piece> }
+
+@derive(Copy)
+pub struct Hit { pub ok: bool, pub t: f32, pub idx: u64, pub n: V3 }
+
+/// Clips a ray to the inside of one plane; false when nothing is left.
+fn clip(mut t0: f32, mut t1: f32, mut nrm: V3, side: V3, dist: f32, den: f32) -> bool {
+    // Inside is dist + den * t <= 0.
+    if std.f32.abs(den) < 0.000001 { return dist <= 0.0 }
+    let t = -dist / den
+    if den < 0.0 {
+        if t > t0 {
+            t0 = t
+            nrm = side
+        }
+    } else if t < t1 { t1 = t }
+    t0 <= t1
+}
+
+fn part_ray(p: Part, o: V3, d: V3, mut nrm: V3) -> f32 {
+    let miss: f32 = 100000.0
+    if p.shape == S_SLOPE {
+        let z0 = p.c.z - p.h.z
+        let k = (p.hi - p.lo) / (p.h.z * 2.0)
+        let den = d.y - k * d.z
+        if std.f32.abs(den) < 0.0001 { return miss }
+        let t = (p.lo + k * (o.z - z0) - o.y) / den
+        let x = o.x + d.x * t
+        let z = o.z + d.z * t
+        if t < 0.0 || std.f32.abs(x) > p.h.x || std.f32.abs(z - p.c.z) > p.h.z { return miss }
+        nrm = v3(0.0, 1.0, -k).norm()
+        return t
+    }
+    let t0: f32 = 0.0
+    let t1: f32 = miss
+    let q = o.sub(p.c)
+    if !clip(mut t0, mut t1, mut nrm, v3(0.0, 1.0, 0.0), q.y - p.h.y, d.y) { return miss }
+    if !clip(mut t0, mut t1, mut nrm, v3(0.0, -1.0, 0.0), -q.y - p.h.y, -d.y) { return miss }
+    if p.shape == S_TRI {
+        for i in 0u32..3 {
+            let n = heading(i.to_f32() * 2.0 * PI / 3.0)
+            if !clip(mut t0, mut t1, mut nrm, n, q.dot(n) - TRI_IN, d.dot(n)) { return miss }
+        }
+        return t0
+    }
+    for i in 0u32..4 {
+        let n = heading(p.ry + i.to_f32() * PI / 2.0)
+        let r = if i % 2 == 0 { p.h.z } else { p.h.x }
+        if !clip(mut t0, mut t1, mut nrm, n, q.dot(n) - r, d.dot(n)) { return miss }
+    }
+    t0
+}
+
+pub fn World.ray(w: World, s: Shapes, o: V3, d: V3, reach: f32) -> Hit {
+    let best = Hit { ok: false, t: reach, idx: 0, n: v3(0.0, 1.0, 0.0) }
+    for i in 0..w.ps.len() {
+        let p = w.ps[i]
+        if p.p.sub(o).len() > reach + 4.0 || p.open > 0.6 { continue }
+        let lo = o.sub(p.p).turn(-p.yaw)
+        let ld = d.turn(-p.yaw)
+        for j in s.from(p.kind)..s.to(p.kind) {
+            let n = v3(0.0, 1.0, 0.0)
+            let t = part_ray(s.parts[j], lo, ld, mut n)
+            if t < best.t && t > 0.0 { best = Hit { ok: true, t: t, idx: i, n: n.turn(p.yaw) } }
+        }
+    }
+    best
+}
+
+pub fn in_tile(t: Piece, p: V3, pad: f32) -> bool {
+    let q = p.sub(t.p)
+    let r = (if is_tri(t.kind) { TRI_IN } else { 1.5 }) + pad
+    for i in 0..sides(t.kind) {
+        if q.dot(heading(tile_edge(t, i).a)) > r { return false }
+    }
+    true
+}
+
+/// The tile holding up a point, if there is one.
+pub fn World.tile_under(w: World, p: V3) -> Option<u64> {
+    for i in 0..w.ps.len() {
+        let t = w.ps[i]
+        if is_tile(t.kind) && std.f32.abs(t.p.y - p.y) < 0.2 && in_tile(t, p, 0.02) { return .Some(i) }
+    }
+    .None
+}
+
+fn corner(t: Piece, i: u32) -> V3 {
+    if is_tri(t.kind) { return t.p.add(tri_corner(i, 0.0).turn(t.yaw)) }
+    t.p.add(heading(t.yaw + PI / 4.0 + i.to_f32() * PI / 2.0).mul(2.1213203))
+}
+
+/// True when every corner of `b` is outside one side of `a`.
+fn split_by(a: Piece, b: Piece) -> bool {
+    let r: f32 = if is_tri(a.kind) { TRI_IN } else { 1.5 }
+    for i in 0..sides(a.kind) {
+        let n = heading(tile_edge(a, i).a)
+        let out = true
+        for j in 0..sides(b.kind) {
+            if corner(b, j).sub(a.p).dot(n) < r - 0.08 { out = false }
+        }
+        if out { return true }
+    }
+    false
+}
+
+pub fn tiles_clash(a: Piece, b: Piece) -> bool {
+    if std.f32.abs(a.p.y - b.p.y) > 0.6 || a.p.sub(b.p).len() > 4.4 { return false }
+    !split_by(a, b) && !split_by(b, a)
+}
+
+fn World.tile_clash(w: World, t: Piece) -> bool {
+    for o in w.ps {
+        if is_tile(o.kind) && tiles_clash(t, o) { return true }
+    }
+    false
+}
+
+fn World.edge_taken(w: World, m: V3, h: f32) -> bool {
+    for o in w.ps {
+        if !is_edge(o.kind) || std.f32.abs(o.p.x - m.x) > 0.2 || std.f32.abs(o.p.z - m.z) > 0.2 { continue }
+        if o.p.y < m.y + h - 0.1 && o.p.y + edge_h(o.kind) > m.y + 0.1 { return true }
+    }
+    false
+}
+
+/// Same kind of thing sitting in the same spot.
+fn World.spot_taken(w: World, kind: u32, p: V3) -> bool {
+    for o in w.ps {
+        let same = if is_door(kind) || kind == K_BARS { is_door(o.kind) || o.kind == K_BARS } else if is_stairs(kind) { is_stairs(o.kind) } else { o.kind == kind }
+        if same && near(o.p, p, 0.25) { return true }
+    }
+    false
+}
+
+/// How well a piece would be held up, 0..1. An approximation of the game's rules.
+pub fn World.support(w: World, x: Piece) -> f32 {
+    if is_found(x.kind) { return 1.0 }
+    let best: f32 = 0.0
+    let sum: f32 = 0.0
+    for o in w.ps {
+        if std.f32.abs(o.p.x - x.p.x) > 4.0 || std.f32.abs(o.p.z - x.p.z) > 4.0 || o.stab <= 0.0 { continue }
+        if is_edge(x.kind) {
+            if is_tile(o.kind) && std.f32.abs(o.p.y - x.p.y) < 0.2 {
+                for i in 0..sides(o.kind) {
+                    if near(tile_edge(o, i).m, x.p, 0.2) { best = fmax(best, o.stab * 0.9) }
+                }
+            }
+            if is_edge(o.kind) && near(o.p.add(v3(0.0, edge_h(o.kind), 0.0)), x.p, 0.2) {
+                best = fmax(best, o.stab * 0.9)
+            }
+        } else if is_floor(x.kind) || x.kind == K_ROOF {
+            if is_edge(o.kind) && std.f32.abs(o.p.y + edge_h(o.kind) - x.p.y) < 0.2 {
+                for i in 0..sides(x.kind) {
+                    if near(tile_edge(x, i).m.add(v3(0.0, -edge_h(o.kind), 0.0)), o.p, 0.2) {
+                        sum += o.stab * 0.45
+                        best = fmax(best, o.stab)
+                    }
+                }
+            } else if is_floor(x.kind) && is_floor(o.kind) && std.f32.abs(o.p.y - x.p.y) < 0.2 && !near(o.p, x.p, 0.2) {
+                for i in 0..sides(x.kind) {
+                    for j in 0..sides(o.kind) {
+                        if near(tile_edge(x, i).m, tile_edge(o, j).m, 0.2) {
+                            sum += o.stab * 0.2
+                            best = fmax(best, o.stab)
+                        }
+                    }
+                }
+            } else if x.kind == K_ROOF && o.kind == K_ROOF && near(o.p.add(heading(o.yaw).mul(3.0)).add(v3(0.0, 3.0, 0.0)), x.p, 0.2) {
+                sum += o.stab * 0.6
+                best = fmax(best, o.stab)
+            }
+        } else if is_stairs(x.kind) {
+            if is_tile(o.kind) && near(o.p, x.p, 0.2) { best = fmax(best, o.stab) }
+        } else if x.kind == K_STEPS || x.kind == K_RAMP {
+            if is_found(o.kind) {
+                for i in 0..sides(o.kind) {
+                    if near(tile_edge(o, i).m, x.p, 0.2) { best = 1.0 }
+                }
+            }
+        } else if is_door(x.kind) || x.kind == K_BARS {
+            if o.kind == door_host(x.kind) && near(o.p, x.p, 0.2) { best = fmax(best, o.stab) }
+        } else if is_tile(o.kind) && o.kind != K_FFRAME && o.kind != K_TRIFRAME && std.f32.abs(o.p.y - x.p.y) < 0.2 && in_tile(o, x.p, 0.02) {
+            best = fmax(best, o.stab)
+        }
+    }
+    if is_floor(x.kind) || x.kind == K_ROOF { fmin(sum, best) } else { best }
+}
+
+pub fn door_host(k: u32) -> u32 {
+    match k { 20 => K_FRAME, 21 => K_FFRAME, 22 => K_WINDOW, _ => K_DOORWAY }
+}
+
+/// Works out support again and drops whatever is left hanging. Returns how many fell.
+pub fn World.settle(mut w: World) -> u64 {
+    let fell: u64 = 0
+    while true {
+        for p in mut w.ps { p.stab = if is_found(p.kind) { 1.0 } else { 0.0 } }
+        for _pass in 0u32..40 {
+            let moved = false
+            for i in 0..w.ps.len() {
+                let s = w.support(w.ps[i])
+                if std.f32.abs(s - w.ps[i].stab) > 0.001 {
+                    w.ps[i].stab = s
+                    moved = true
+                }
+            }
+            if !moved { break }
+        }
+        let n = w.ps.len()
+        w.ps.retain { p => p.stab >= 0.05 }
+        fell += n - w.ps.len()
+        if n == w.ps.len() { break }
+    }
+    fell
+}
+
+/// The piece the player would place right now.
+@derive(Copy)
+pub struct Ghost { pub found: bool, pub valid: bool, pub x: Piece, pub score: f32 }
+
+struct Look { eye: V3, dir: V3, reach: f32 }
+
+fn Look.miss(l: Look, p: V3) -> f32 {
+    let t = clampf(p.sub(l.eye).dot(l.dir), 0.0, l.reach)
+    l.eye.add(l.dir.mul(t)).sub(p).len()
+}
+
+fn offer(mut g: Ghost, l: Look, x: Piece, aim: V3, extra: f32, valid: bool) {
+    if aim.sub(l.eye).len() > 6.6 { return }
+    let s = l.miss(aim) + extra + (if valid { 0.0 } else { 0.5 })
+    if s < g.score {
+        g = Ghost { found: true, valid: valid, x: x, score: s }
+    }
+}
+
+/// Finds where `kind` would go for this eye and view. `rot` counts presses of R.
+pub fn World.aim(w: World, s: Shapes, kind: u32, eye: V3, dir: V3, yaw: f32, rot: u32) -> Ghost {
+    let hit = w.ray(s, eye, dir, 6.0)
+    let ground = if dir.y < -0.001 { -eye.y / dir.y } else { 1000.0 }
+    let reach = fmin(fmin(hit.t, ground), 6.0)
+    let l = Look { eye: eye, dir: dir, reach: reach + 0.25 }
+    let g = Ghost { found: false, valid: false, x: piece(kind, 0, v3(0.0, 0.0, 0.0), yaw), score: 1.35 }
+    let quarter = rot.to_f32() * PI / 2.0
+    if is_loose(kind) {
+        if hit.ok && hit.n.y > 0.9 {
+            let at = eye.add(dir.mul(hit.t))
+            let x = piece(kind, 0, at, yaw + PI + quarter)
+            let good = is_tile(w.ps[hit.idx].kind) && w.support(x) > 0.0 && w.room_for(x)
+            g = Ghost { found: true, valid: good, x: x, score: 0.0 }
+        }
+        return g
+    }
+    for h in w.ps {
+        if h.p.sub(eye).len() > 9.5 { continue }
+        if is_found(kind) && is_found(h.kind) {
+            for i in 0..sides(h.kind) {
+                let e = tile_edge(h, i)
+                let x = beside(kind, e)
+                offer(mut g, l, x, x.p.add(v3(0.0, -0.4, 0.0)), 0.0, !w.tile_clash(x))
+            }
+        }
+        if (kind == K_STEPS || kind == K_RAMP) && is_found(h.kind) {
+            for i in 0..sides(h.kind) {
+                let e = tile_edge(h, i)
+                let x = piece(kind, 0, e.m, e.a)
+                let out = e.m.add(heading(e.a).mul(1.0))
+                offer(mut g, l, x, v3(out.x, 0.3, out.z), 0.0, !w.spot_taken(kind, e.m) && !w.covers(out))
+            }
+        }
+        if is_edge(kind) && is_tile(h.kind) {
+            for i in 0..sides(h.kind) { w.offer_wall(mut g, l, kind, tile_edge(h, i), rot) }
+        }
+        if is_edge(kind) && is_edge(h.kind) {
+            w.offer_wall(mut g, l, kind, Edge { m: h.p.add(v3(0.0, edge_h(h.kind), 0.0)), a: h.yaw }, rot)
+        }
+        if is_floor(kind) || kind == K_ROOF {
+            if is_edge(h.kind) {
+                let top = h.p.add(v3(0.0, edge_h(h.kind), 0.0))
+                for f in 0u32..2 {
+                    w.offer_lid(mut g, l, beside(kind, Edge { m: top, a: h.yaw + f.to_f32() * PI }))
+                }
+            } else if is_floor(kind) && is_floor(h.kind) {
+                for i in 0..sides(h.kind) { w.offer_lid(mut g, l, beside(kind, tile_edge(h, i))) }
+            } else if kind == K_ROOF && h.kind == K_ROOF {
+                let up = h.p.add(heading(h.yaw).mul(3.0)).add(v3(0.0, 3.0, 0.0))
+                w.offer_lid(mut g, l, piece(kind, 0, up, h.yaw))
+            }
+        }
+        if is_stairs(kind) && is_tile(h.kind) && !is_tri(h.kind) {
+            // Face the way the player looks, in quarter turns of the tile.
+            let turns = std.f32.round((yaw - h.yaw) / (PI / 2.0))
+            let x = piece(kind, 0, h.p, h.yaw + turns * PI / 2.0 + quarter)
+            offer(mut g, l, x, h.p.add(v3(0.0, 0.2, 0.0)), 0.0, !w.spot_taken(kind, h.p))
+        }
+        if (is_door(kind) || kind == K_BARS) && h.kind == door_host(kind) {
+            let x = piece(kind, 0, h.p, h.yaw + (rot % 2).to_f32() * PI)
+            let mid: f32 = if kind == K_HATCH { 0.0 } else { 1.2 }
+            offer(mut g, l, x, h.p.add(v3(0.0, mid, 0.0)), 0.0, !w.spot_taken(kind, h.p))
+        }
+    }
+    if !g.found && is_found(kind) && ground < 6.5 && !hit.ok {
+        let at = eye.add(dir.mul(ground))
+        let x = piece(kind, 0, v3(at.x, BASE_Y, at.z), yaw + quarter * 0.5)
+        g = Ghost { found: true, valid: !w.tile_clash(x) && at.len() < 40.0, x: x, score: 0.0 }
+    }
+    // A taken spot shows nothing. Red is kept for spots that lack support.
+    if g.found && !g.valid { g.found = false }
+    if g.found && !is_found(kind) && w.support(g.x) < 0.05 { g.valid = false }
+    g
+}
+
+/// The square or triangle that shares an edge with a tile (or sits over a wall).
+pub fn beside(kind: u32, e: Edge) -> Piece {
+    let r: f32 = if is_tri(kind) { TRI_IN } else { 1.5 }
+    let turn: f32 = if kind == K_ROOF { 0.0 } else { PI }
+    piece(kind, 0, e.m.add(heading(e.a).mul(r)), e.a + turn)
+}
+
+fn World.covers(w: World, p: V3) -> bool {
+    for t in w.ps {
+        if is_found(t.kind) && in_tile(t, p, 0.0) { return true }
+    }
+    false
+}
+
+fn World.offer_wall(w: World, mut g: Ghost, l: Look, kind: u32, e: Edge, rot: u32) {
+    let x = piece(kind, 0, e.m, e.a + (rot % 2).to_f32() * PI)
+    // On a shared edge, prefer the side that puts the soft face towards the player.
+    let bias: f32 = if l.eye.sub(e.m).dot(heading(e.a)) > 0.0 { 0.04 } else { 0.0 }
+    let good = !w.edge_taken(e.m, edge_h(kind))
+    offer(mut g, l, x, e.m, bias, good)
+    offer(mut g, l, x, e.m.add(v3(0.0, edge_h(kind) * 0.45, 0.0)), bias + 0.1, good)
+}
+
+fn World.offer_lid(w: World, mut g: Ghost, l: Look, x: Piece) {
+    let good = if x.kind == K_ROOF { !w.spot_taken(K_ROOF, x.p) } else { !w.tile_clash(x) }
+    let lift: f32 = if x.kind == K_ROOF { 1.2 } else { 0.0 }
+    offer(mut g, l, x, x.p.add(v3(0.0, lift, 0.0)), 0.0, good)
+}
+
+/// Loose items keep clear of walls and of each other.
+fn World.room_for(w: World, x: Piece) -> bool {
+    let r = loose_radius(x.kind)
+    for o in w.ps {
+        if std.f32.abs(o.p.y - x.p.y) > 1.0 { continue }
+        let q = x.p.sub(o.p).turn(-o.yaw)
+        if is_edge(o.kind) {
+            if std.f32.abs(q.z) < r * 0.6 + 0.1 && std.f32.abs(q.x) < 1.5 { return false }
+        } else if is_loose(o.kind) && v3(q.x, 0.0, q.z).len() < (r + loose_radius(o.kind)) * 0.85 { return false }
+        if x.kind == K_TC && o.kind == K_TC { return false }
+    }
+    for o in w.ps {
+        if x.kind == K_TC && o.kind == K_TC { return false }
+    }
+    true
+}
+
+fn loose_radius(k: u32) -> f32 {
+    match k { 23 => 0.62, 24 => 0.75, 25 => 0.7, _ => 0.55 }
+}

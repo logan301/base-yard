@@ -1,0 +1,72 @@
+/// The doors between the browser and the game. The page keeps the handle `by_boot` returns.
+namespace yard
+
+fn text(b: [u8]) -> str { b.to_vec().into_str_lossy() }
+
+@export("by_boot")
+pub fn by_boot() -> u64 {
+    provide { Host } {
+        let g = Game.new()
+        boot_gpu(g.shapes)
+        g.go_home()
+        std.hot.box_new(move g)
+    }
+}
+
+/// Uploads everything again after the browser throws the graphics away.
+@export("by_regpu")
+pub fn by_regpu(h: u64) {
+    provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => boot_gpu(g.shapes) } }
+}
+
+/// Sounds are made on the first click, when browsers allow audio.
+@export("by_sound")
+pub fn by_sound() { provide { Host } { boot_sound() } }
+
+@export("by_frame")
+pub fn by_frame(h: u64, dt: f32, w: f32, hh: f32) {
+    provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => g.tick(dt, w, hh) } }
+}
+
+@export("by_ui")
+pub fn by_ui(h: u64, a: [u8]) {
+    provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => g.action(text(a)) } }
+}
+
+@export("by_key")
+pub fn by_key(h: u64, code: [u8], down: u32) {
+    provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => g.key(text(code), down != 0) } }
+}
+
+@export("by_look")
+pub fn by_look(h: u64, dx: f32, dy: f32) {
+    std.hot.with_box_mut<Game, ()>(h) { mut g => g.look(dx, dy) }
+}
+
+@export("by_press")
+pub fn by_press(h: u64, button: u32, down: u32) {
+    provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => g.press(button, down != 0) } }
+}
+
+@export("by_wheel")
+pub fn by_wheel(h: u64, d: f32) {
+    provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => g.wheel(d) } }
+}
+
+@export("by_stick")
+pub fn by_stick(h: u64, x: f32, z: f32) {
+    std.hot.with_box_mut<Game, ()>(h) { mut g =>
+        g.stick_x = clampf(x, -1.0, 1.0)
+        g.stick_z = clampf(z, -1.0, 1.0)
+    }
+}
+
+@export("by_set")
+pub fn by_set(h: u64, name: [u8], v: f32) {
+    provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => g.set(text(name), v) } }
+}
+
+@export("by_load")
+pub fn by_load(h: u64, key: [u8], val: [u8]) {
+    provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => g.load(text(key), text(val)) } }
+}
