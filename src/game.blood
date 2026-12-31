@@ -314,10 +314,6 @@ fn Game.act(mut g: Game, a: u32) needs { Host } {
         if a >= G_METAL { g.play(S_METAL, 1.0, 0.04) }
         if a == G_WOOD { g.play(S_PLACE, 1.0, 0.02) }
     } else if a == 7 {
-        if late {
-            g.say("Can't demolish this block anymore")
-            return
-        }
         g.world.remove(i, g.rules)
         g.breaks(p)
     } else {

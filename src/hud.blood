@@ -83,7 +83,7 @@ pub fn acts_for(p: Piece, r: Rules) -> Vec<u32> {
     for g in G_WOOD..GRADES { if g > p.grade { o.push(g) } }
     if r.info[p.kind.to_u64()].turns_after && p.fresh < GRACE { o.push(5) }
     if mirror_of(p.kind) != p.kind && p.age < GRACE { o.push(6) }
-    if p.age < GRACE { o.push(7) }
+    o.push(7)
     o
 }
 
@@ -249,7 +249,7 @@ pub fn menu_html(g: Game) -> str {
     o.push("</div></div>")
     o.push(slider("Mouse", "sens", 10, 300, g.sens))
     o.push(slider("Field of view", "fov", 70, 110, g.fov))
-    o.push("<h2>Sound</h2>")
+    o.push("<h2>Sound</h2><p class=\"tip\">These aren't Rust's official sounds. We recommend turning them down or muting them.</p>")
     for i in 0u64..6 {
         let name = match i { 0 => "Everything", 1 => "Building", 2 => "Hammer and plan", 3 => "Things breaking", 4 => "Doors and items", _ => "Menus" }
         o.push(slider(name, "vol$i", 0, 100, g.vols[i]))

@@ -302,9 +302,11 @@ test "the hammer's list follows the block and the clock" {
     assert acts_for(p, r).len() == 6
     p.age = 700.0
     p.fresh = 700.0
-    assert acts_for(p, r).len() == 4
+    // Too old to rotate, but it can always be demolished.
+    assert acts_for(p, r).len() == 5
     p.grade = G_TOP
-    assert acts_for(p, r).len() == 0
+    assert acts_for(p, r).len() == 1
+    assert acts_for(p, r)[0] == 7
     assert cost_text(r.info[K_WALL.to_u64()].cost, G_STONE) == "300 x Stones"
     assert cost_text(r.info[K_DOORWAY.to_u64()].cost, G_STONE) == "210 x Stones"
     assert cost_text(r.info[K_FLOOR.to_u64()].cost, G_STONE) == "150 x Stones"
