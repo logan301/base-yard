@@ -18,9 +18,8 @@ pub struct Piece {
     /// Joints away from the ground, starting at 1 for a foundation.
     pub far: u32
     pub strikes: u32
-    /// Seconds since it was placed, and since it was last placed or upgraded.
-    pub age: f32
-    pub fresh: f32
+    /// Seconds since its door was last opened or shut.
+    pub moved: f32
     /// Which mesh it is showing: usually its own kind.
     pub form: u32
     pub open: bool
@@ -37,7 +36,7 @@ pub struct Piece {
 
 pub fn piece(kind: u32, grade: u32, p: V3, yaw: f32) -> Piece {
     Piece {
-        kind: kind, item: BLOCK, grade: grade, p: p, q: yaw_q(yaw), stab: 0.0, far: UNKNOWN, strikes: 0, age: 0.0, fresh: 0.0, form: kind
+        kind: kind, item: BLOCK, grade: grade, p: p, q: yaw_q(yaw), stab: 0.0, far: UNKNOWN, strikes: 0, moved: 0.0, form: kind
         open: false, swing: 0.0, id: 0, host: 0, kin: false, leaf: 0, waiting: false, dead: false
     }
 }
@@ -63,8 +62,6 @@ const UNKNOWN: u32 = 100000
 pub const COLLAPSE: f32 = 0.05
 const STRIKES: u32 = 10
 const ACCURACY: f32 = 0.001
-/// Blocks can be rotated or flipped for ten minutes. Demolishing has no time limit here, unlike in the game.
-pub const GRACE: f32 = 600.0
 
 pub fn World.new() -> World { World { ps: [], links: [], queue: [], fell: [], ids: 0, houses: [] } }
 

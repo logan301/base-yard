@@ -303,7 +303,6 @@ fn Game.act(mut g: Game, a: u32) needs { Host } {
     let i = g.on
     let p = g.world.ps[i]
     let info = g.rules.info[p.kind.to_u64()]
-    let late = p.is_block() && (if a == 5 { p.fresh } else { p.age }) >= GRACE
     if a <= G_TOP {
         if a <= p.grade { return }
         let by = NOBODY
@@ -312,7 +311,6 @@ fn Game.act(mut g: Game, a: u32) needs { Host } {
             return
         }
         g.world.ps[i].grade = a
-        g.world.ps[i].fresh = 0.0
         g.play(S_UPGRADE + a, 0.48, 0.0)
         if a == G_STONE { g.play(S_STONE, 1.0, 0.03) }
         if a >= G_METAL { g.play(S_METAL, 1.0, 0.04) }
@@ -321,10 +319,6 @@ fn Game.act(mut g: Game, a: u32) needs { Host } {
         g.world.remove(i, g.rules)
         g.breaks(p)
     } else {
-        if late {
-            g.say(if a == 5 { "Can't rotate this block anymore" } else { "Can't flip this block anymore" })
-            return
-        }
         let kind = if a == 6 { mirror_of(p.kind) } else { p.kind }
         let q = if a == 6 { p.q } else { p.q.mul(euler_q(info.step)).norm() }
         if !g.world.change(i, kind, q, g.rules, a == 6 || info.vol_turn) {
@@ -353,7 +347,7 @@ fn Game.push_door(mut g: Game, i: u64) needs { Host } {
     let it = g.rules.items[p.item.to_u64()]
     if it.moves == 0 { return }
     g.world.ps[i].open = !p.open
-    g.world.ps[i].fresh = 0.0
+    g.world.ps[i].moved = 0.0
     g.save_t = 0.5
     let far = 1.0 / (1.0 + p.p.sub(g.me.p).len() * 0.08)
     if it.moves == 3 { g.play(S_ROLL, far, 0.03) } else {
@@ -380,7 +374,7 @@ fn Game.doors(mut g: Game, dt: f32) needs { Host } {
         // A door closer shuts its door three seconds after it was opened.
         if p.kin && g.rules.items[p.item.to_u64()].code == "door.closer" {
             let h = g.world.find(p.host)
-            if h != NOBODY && g.world.ps[h].open && g.world.ps[h].fresh > 3.0 { g.push_door(h) }
+            if h != NOBODY && g.world.ps[h].open && g.world.ps[h].moved > 3.0 { g.push_door(h) }
         }
     }
 }
@@ -847,8 +841,7 @@ pub fn Game.tick(mut g: Game, dt_in: f32, w: f32, h: f32) needs { Host } {
     g.falling.retain { d => d.t < 0.7 }
     if g.playing() {
         for p in mut g.world.ps {
-            p.age += dt
-            p.fresh += dt
+            p.moved += dt
         }
         g.doors(dt)
         let run = g.held("ShiftLeft") || g.stick_x * g.stick_x + g.stick_z * g.stick_z > 0.8

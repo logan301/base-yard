@@ -23,7 +23,7 @@ Building needs Blood 0.0.28 and a Clang with the wasm32 target.
 
 ## Accuracy
 
-Joint positions, stability values, placement checks, costs, health and every deployable's size and rules use the game's own numbers (December 2026). The code that applies them is a rewrite, so rare edge cases may differ. One rule is left out on purpose: blocks can be demolished at any time, not just in the first ten minutes. How far the snapping key looks for a wall or a neighbour is a guess, because the game's own range isn't public.
+Joint positions, stability values, placement checks, costs, health and every deployable's size and rules use the game's own numbers (December 2026). The code that applies them is a rewrite, so rare edge cases may differ. One rule is left out on purpose: blocks can be rotated, flipped and demolished at any time, not just in the first ten minutes. How far the snapping key looks for a wall or a neighbour is a guess, because the game's own range isn't public.
 
 Left out: boats, vehicles, siege weapons, and things that only go in water. Models, textures, icons and sounds are lookalikes made for this project; none of the game's files are included.
 

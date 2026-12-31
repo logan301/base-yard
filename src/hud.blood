@@ -72,7 +72,7 @@ fn act_tip(a: u32) -> str {
     }
 }
 
-/// The hammer's choices for a block.
+/// The hammer's choices for a piece. The game stops offering the last three after ten minutes; here they stay.
 pub fn acts_for(p: Piece, r: Rules) -> Vec<u32> {
     let o: Vec<u32> = []
     if !p.is_block() {
@@ -81,8 +81,8 @@ pub fn acts_for(p: Piece, r: Rules) -> Vec<u32> {
         return o
     }
     for g in G_WOOD..GRADES { if g > p.grade { o.push(g) } }
-    if r.info[p.kind.to_u64()].turns_after && p.fresh < GRACE { o.push(5) }
-    if mirror_of(p.kind) != p.kind && p.age < GRACE { o.push(6) }
+    if r.info[p.kind.to_u64()].turns_after { o.push(5) }
+    if mirror_of(p.kind) != p.kind { o.push(6) }
     o.push(7)
     o
 }

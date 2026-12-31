@@ -296,17 +296,15 @@ test "stairs flip, walls turn round" {
     assert near(q.ps[i].stab, was)
 }
 
-test "the hammer's list follows the block and the clock" {
+test "the hammer's list follows the block" {
     let r = blocks()
     let p = piece(K_WALL, G_TWIG, v3(0.0, 0.0, 0.0), 0.0)
     assert acts_for(p, r).len() == 6
-    p.age = 700.0
-    p.fresh = 700.0
-    // Too old to rotate, but it can always be demolished.
-    assert acts_for(p, r).len() == 5
+    // At the top grade there is still rotate and demolish.
     p.grade = G_TOP
-    assert acts_for(p, r).len() == 1
-    assert acts_for(p, r)[0] == 7
+    assert acts_for(p, r).len() == 2
+    assert acts_for(p, r)[0] == 5
+    assert acts_for(p, r)[1] == 7
     assert cost_text(r.info[K_WALL.to_u64()].cost, G_STONE) == "300 x Stones"
     assert cost_text(r.info[K_DOORWAY.to_u64()].cost, G_STONE) == "210 x Stones"
     assert cost_text(r.info[K_FLOOR.to_u64()].cost, G_STONE) == "150 x Stones"
