@@ -116,14 +116,14 @@ fn wheel(icons: Vec<str>, names: Vec<str>, sel: u64, tip: str, need: str) -> str
     o
 }
 
-pub fn plan_wheel(r: Rules, sel: u32) -> str {
+pub fn plan_wheel(r: Rules, sel: u32, grade: u32) -> str {
     let icons: Vec<str> = []
     let names: Vec<str> = []
     for k in 0..PLAN_KINDS {
         icons.push(kind_icon(k))
         names.push(kind_name(k))
     }
-    wheel(icons, names, sel.to_u64(), kind_tip(sel), cost_text(r.info[sel.to_u64()].cost, G_TWIG))
+    wheel(icons, names, sel.to_u64(), kind_tip(sel), cost_text(r.info[sel.to_u64()].cost, grade))
 }
 
 pub fn hammer_wheel(r: Rules, p: Piece, acts: Vec<u32>, sel: u64) -> str {
@@ -287,6 +287,8 @@ pub fn menu_html(g: Game) -> str {
     if g.note.len() > 0 { o.push("<p class=\"note\">${g.note}</p>") }
     o.push("<div class=\"row\"><span>Snapping</span><div class=\"pick3\">")
     for i in 0u32..3 { o.push("<button${if g.snap == i { " class=\"on\"" } else { "" }} data-a=\"snap:$i\">${match i { 0 => "Off", 1 => "Simple", _ => "Advanced" }}</button>") }
+    o.push("</div></div><div class=\"row\"><span>Build grade</span><div class=\"pick3 pick5\">")
+    for i in 0u32..GRADES { o.push("<button${if g.grade == i { " class=\"on\"" } else { "" }} data-a=\"grade:$i\">${if i == G_METAL { "Metal" } else { grade_name(i) }}</button>") }
     o.push("</div></div>")
     if g.touch {
         o.push(slider("Look speed", "swipe", 10, 300, g.swipe))

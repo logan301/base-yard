@@ -89,6 +89,8 @@ kbd{display:inline-block;min-width:22px;padding:0 5px;margin-right:3px;border-ra
 .menu .row button:hover{background:rgba(247,235,225,.2)}
 .menu .row .on,.menu .row .on:hover{background:var(--blue)}
 .pick3{display:grid;grid-template-columns:repeat(3,1fr);gap:3px}
+.menu .pick5{grid-template-columns:repeat(5,auto)}
+.menu .pick5 button{padding-inline:3px}
 .menu .note{color:#ff9d8b}
 .menu .dial{grid-template-columns:130px 1fr 70px;column-gap:10px}
 .menu .dial [type=number]{padding:4px 6px;border:0;background:rgba(247,235,225,.1)}
@@ -140,6 +142,7 @@ kbd{display:inline-block;min-width:22px;padding:0 5px;margin-right:3px;border-ra
   .touch #belt>*{width:min(50px,13vw)}
   .touch .menu{padding:20px 18px}
   .touch .menu label,.touch .menu .row{grid-template-columns:106px 1fr}
+  .touch .menu .row:has(.pick5){grid-template-columns:1fr;gap:4px}
   .touch #stick{width:45%;height:312px}
   .touch #toast{top:calc(50% - 90px);width:max-content;max-width:90vw;text-align:center}
 }

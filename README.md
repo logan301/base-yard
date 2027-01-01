@@ -10,7 +10,7 @@ Building plan, hammer, and 508 deployables. All 20 pieces from the wheel, five g
 - **R** turns the piece in hand. With the hammer out it demolishes what you look at, from any distance; on any other key, demolish works whatever you hold.
 - **T** stands a target dummy where you look, or takes away the one you look at. Up to 12, and they are saved with the base.
 - **6** is an assault rifle with a holosight, for testing peeks: hold right click to aim, left click to shoot. Shots stop at walls and go through openings.
-- **N** is noclip. That key, the snapping, demolish and target dummy keys and seven sound sliders are in the menu.
+- **N** is noclip. That key, the snapping, demolish and target dummy keys, the grade new blocks are built in and seven sound sliders are in the menu.
 
 ## How it's made
 

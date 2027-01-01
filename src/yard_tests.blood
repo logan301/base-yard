@@ -347,7 +347,36 @@ test "every mesh and sound is there" {
         // Ridge caps, and the foot of a twig roof, are only for show.
         assert solid_parts(s, g).len() > 0 || s >= R_FOOT
     } }
-    assert rows(hit_rows()).len() > 100
+    let has = Vec.filled<bool>(CLIPS.to_u64(), false)
+    for l in rows(layer_rows()) { if l.len() > 0 {
+        assert l.len() == 8
+        // Each layer starts before its clip ends.
+        assert l[1] / 1000.0 < clip_size(l[0].to_u32())[0]
+        has[l[0].to_u64()] = true
+    } }
+    for h in has { assert h }
+}
+
+test "building without a pause climbs the scale and comes back" {
+    assert climb(0) == 0.0
+    for n in 0u32..40 {
+        let d = climb(n + 1) - climb(n)
+        assert d != 0.0 && d <= 3.0 && d >= -3.0
+        assert climb(n) >= 0.0 && climb(n) <= 14.0
+    }
+    assert semitones(12.0) > 1.999 && semitones(12.0) < 2.001
+}
+
+test "a lone block has room for every grade" {
+    let r = Rules.new()
+    for k in 0..PLAN_KINDS {
+        let w = World.new()
+        let i = w.add(piece(k, G_TWIG, v3(0.0, 0.6, 0.0), 0.0), r)
+        let by = NOBODY
+        assert w.fits(i, r, mut by) == E_OK
+        w.regrade(i, G_TOP, r)
+        assert w.ps[i].grade == G_TOP
+    }
 }
 
 // ── Deployables ────────────────────────────────────────────────────────

@@ -309,6 +309,13 @@ fn World.reform_roof(mut w: World, i: u64) {
     w.ps[i].more = more
 }
 
+/// Whether block `i` may be upgraded where it stands: nothing but other blocks may be in its way.
+pub fn World.fits(w: World, i: u64, r: Rules, mut by: u64) -> u32 {
+    let p = w.ps[i]
+    if !r.info[p.kind.to_u64()].vol_up { return E_OK }
+    w.crowded(r, p.kind, p.who(), p.p, p.q, 0, i, L_BUILD, mut by)
+}
+
 /// Upgrades a piece. Roofs beside it may now join it, or no longer.
 pub fn World.regrade(mut w: World, i: u64, grade: u32, r: Rules) {
     w.ps[i].grade = grade

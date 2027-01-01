@@ -94,8 +94,8 @@
     const rate = audio.sampleRate, n = Math.round(rate * .45), b = audio.createBuffer(2, n, rate);
     for (const c of [0, 1]) { const d = b.getChannelData(c); let y = 0; for (let i = 0; i < n; i++) { y += (Math.random() * 2 - 1 - y) * .2; d[i] = y * Math.min(1, i / rate / .012) * Math.exp(-i / rate / .07); } }
     const room = audio.createConvolver(), wet = audio.createGain(), lim = audio.createDynamicsCompressor(), out = audio.createGain();
-    room.buffer = b; wet.gain.value = .3; out.gain.value = .85;
-    lim.threshold.value = -14; lim.knee.value = 12; lim.ratio.value = 8; lim.attack.value = .003; lim.release.value = .2;
+    room.buffer = b; wet.gain.value = .26; out.gain.value = .85;
+    lim.threshold.value = -9; lim.knee.value = 9; lim.ratio.value = 8; lim.attack.value = .006; lim.release.value = .2;
     mix = audio.createGain(); mix.connect(lim); mix.connect(room).connect(wet).connect(lim); lim.connect(out).connect(audio.destination);
   };
   const wakeSound = () => {
@@ -201,7 +201,7 @@
     h_ask: () => { picker.value = ''; picker.click(); },
     h_save: (kp, kn, p, n) => put(text(kp, kn), text(p, n)),
     h_lock: (on) => { wantLock = !!on; if (on) grab(); else if (locked) document.exitPointerLock(); },
-    h_sound: (id, p, n) => { const b = audio.createBuffer(1, n >>> 0, 22050); b.copyToChannel(nums(p, n).slice(), 0); clips[id] = b; },
+    h_sound: (id, p, n) => { const b = audio.createBuffer(1, n >>> 0, 44100); b.copyToChannel(nums(p, n).slice(), 0); clips[id] = b; },
     h_play: (id, vol, rate) => {
       if (!audio || !clips[id] || vol <= 0) return;
       const s = audio.createBufferSource(), g = audio.createGain();

@@ -244,7 +244,8 @@ pub fn boot_gpu() needs { Host } {
 
 // ── Sound ─────────────────────────────────────────────────────────────────────────────────────
 
-const RATE: f32 = 22050.0
+/// Samples a second. docs/loader.js has the same number.
+const RATE: f32 = 44100.0
 
 /// Takes the edge off: nothing much above `hz` is left.
 fn soften(mut o: Vec<f32>, hz: f32) {
@@ -268,91 +269,159 @@ fn soften(mut o: Vec<f32>, hz: f32) {
     }
 }
 
-/// Two notes this close together rasp against each other.
-fn rasps(a: f32, b: f32) -> bool { a > 0.0 && b > 0.0 && fmax(a, b) < 1.16 * fmin(a, b) }
+/// Random numbers from -1 to 1 for the noises.
+struct Dust { s: u64 }
 
-/// Builds every clip from its recipe: a few hits, each a burst of noise in six bands plus three tones.
-/// The recipes follow the real thing, which is hard on the ears when it is only noise and sines. So hits swell
-/// in over a few milliseconds instead of clicking, the hissing bands are turned down and die away sooner, the
-/// dry ones ring a little longer, shrill notes drop an octave, and nothing is ever cut off flat.
+fn Dust.next(mut d: Dust) -> f32 {
+    d.s = (d.s * 1664525 + 1013904223) % 4294967296
+    (d.s >> 8).to_f32() / 8388608.0 - 1.0
+}
+
+/// How much is left after each sample of something that takes `ms` to fall to a thousandth.
+fn fading(ms: f32) -> f32 { std.f32.exp(-6908.0 / (ms * RATE)) }
+
+/// A swell in place of a click: 0 to 1 over the first `ms`.
+fn swelling(s: f32, ms: f32) -> f32 {
+    let n = ms * RATE / 1000.0
+    if s < n { 0.5 - 0.5 * std.f32.cos(PI * s / n) } else { 1.0 }
+}
+
+/// Wood, a marimba bar, metal or stone, struck at `from` seconds.
+fn add_note(mut o: Vec<f32>, kind: u32, from: f32, loud: f32, hz: f32, hard: f32, swell: f32, ms: f32) {
+    let parts = note_parts(kind)
+    let start = (from * RATE).to_u64()
+    for k in 0u64..5 {
+        let f = hz * parts[k * 3]
+        if f > 9000.0 { continue }
+        let w = 2.0 * PI * f / RATE
+        let c = std.f32.cos(w)
+        let d = std.f32.sin(w)
+        let x: f32 = 0.0
+        let y: f32 = loud * parts[k * 3 + 1] * (if k == 0 { 1.0 } else { hard })
+        let fade = fading(ms * parts[k * 3 + 2])
+        let least = y * 0.0008
+        let env = y
+        y = 1.0
+        for i in start..o.len() {
+            let x2 = x * c + y * d
+            y = y * c - x * d
+            x = x2
+            o[i] += x * env * swelling((i - start).to_f32(), swell)
+            env *= fade
+            if env < least { break }
+        }
+    }
+}
+
+/// A round low knock whose pitch glides to `hz` from `glide` times that. Two soft overtones keep it audible on
+/// small speakers.
+fn add_thump(mut o: Vec<f32>, from: f32, loud: f32, hz: f32, glide: f32, swell: f32, ms: f32) {
+    let start = (from * RATE).to_u64()
+    let fade = fading(ms)
+    let settle = fading(ms * 0.7)
+    let env = loud
+    let over = hz * (glide - 1.0)
+    let turn: f32 = 0.0
+    for i in start..o.len() {
+        turn += 2.0 * PI * (hz + over) / RATE
+        if turn > 2.0 * PI { turn -= 2.0 * PI }
+        let k = env / loud
+        o[i] += env * (std.f32.sin(turn) + 0.3 * k * std.f32.sin(2.0 * turn) + 0.12 * k * std.f32.sin(3.0 * turn)) * swelling((i - start).to_f32(), swell)
+        over *= settle
+        env *= fade
+        if env < loud * 0.0008 { break }
+    }
+}
+
+/// Noise around a pitch that glides to `glide` times that pitch while it lasts.
+fn add_hiss(mut o: Vec<f32>, mut dust: Dust, from: f32, loud: f32, hz: f32, glide: f32, narrow: f32, swell: f32, ms: f32) {
+    let start = (from * RATE).to_u64()
+    let n = (swell + ms) * RATE / 1000.0
+    let hold = swell * RATE / 1000.0
+    let fade = fading(ms)
+    let env = loud / std.f32.sqrt(0.7 * hz / narrow / RATE)
+    let least = env * 0.0008
+    let a1: f32 = 0.0
+    let a2: f32 = 0.0
+    let b1: f32 = 0.0
+    let b2: f32 = 0.0
+    let al: f32 = 0.0
+    let cw: f32 = 0.0
+    let x1: f32 = 0.0
+    let x2: f32 = 0.0
+    for i in start..o.len() {
+        let s = (i - start).to_f32()
+        if (i - start) % 32 == 0 {
+            let w = 2.0 * PI * hz * (1.0 + (glide - 1.0) * fmin(1.0, s / n)) / RATE
+            al = std.f32.sin(w) / (2.0 * narrow)
+            cw = -2.0 * std.f32.cos(w)
+        }
+        // Twice through the same filter, so that little hiss gets past it.
+        let x = dust.next() * 0.8
+        let a = (al * (x - x2) - cw * a1 - (1.0 - al) * a2) / (1.0 + al)
+        let b = (al * (a - a2) - cw * b1 - (1.0 - al) * b2) / (1.0 + al)
+        x2 = x1
+        x1 = x
+        a2 = a1
+        a1 = a
+        b2 = b1
+        b1 = b
+        o[i] += b * env * swelling(s, swell)
+        if s > hold { env *= fade }
+        if env < least { break }
+    }
+}
+
+/// Bits tumbling down after a break: many at first, then fewer and quieter, every one on the scale.
+fn add_bits(mut o: Vec<f32>, mut dust: Dust, kind: u32, from: f32, loud: f32, hz: f32, count: u32, swell: f32, ms: f32) {
+    let steps: [f32; 8] = [-12.0, -8.0, -5.0, -3.0, 0.0, 2.0, 4.0, 7.0]
+    for i in 0..count {
+        let t = (i.to_f32() + 0.5 + 0.45 * dust.next()) / count.to_f32()
+        let note = steps[((dust.next() * 0.5 + 0.5) * 7.99).to_u64()]
+        let soft = (1.0 - t) * (0.65 + 0.35 * dust.next()) + 0.05
+        let long: f32 = match kind { 1 => 75.0, 3 => 230.0, _ => 48.0 }
+        add_note(mut o, kind, from + std.f32.sqrt(t) * t * ms / 1000.0, loud * soft, hz * semitones(note), 0.4, swell, long * (1.0 + 0.3 * dust.next()))
+    }
+}
+
+/// Slats passing a guide: even clicks, with a light beat to them.
+fn add_rattle(mut o: Vec<f32>, mut dust: Dust, from: f32, loud: f32, hz: f32, count: u32, swell: f32, ms: f32) {
+    for i in 0..count {
+        let at = from + (i.to_f32() + 0.08 * dust.next()) / count.to_f32() * ms / 1000.0
+        let beat: f32 = if i % 4 == 0 { 1.0 } else if i % 2 == 0 { 0.7 } else { 0.5 }
+        let high: f32 = if i % 2 == 0 { 1.0 } else { 1.122462 }
+        add_note(mut o, L_WOOD, at, loud * beat, hz * high, 0.35, swell, 55.0)
+        add_thump(mut o, at, loud * beat * 0.7, hz * 0.5, 1.5, swell, 45.0)
+    }
+}
+
+/// Makes every clip from its recipe in sounds.blood.
 pub fn boot_sound() needs { Host } {
-    let hits = rows(hit_rows())
-    let edge: [f32; 7] = [60.0, 200.0, 500.0, 1200.0, 2800.0, 6000.0, 10400.0]
-    let keep: [f32; 6] = [0.9, 0.9, 0.72, 0.42, 0.17, 0.05]
-    let sing: [f32; 6] = [1.1, 1.1, 1.0, 0.75, 0.5, 0.3]
-    let least: [f32; 6] = [32.0, 30.0, 26.0, 20.0, 14.0, 10.0]
-    let most: [f32; 6] = [300.0, 260.0, 200.0, 140.0, 80.0, 40.0]
+    let layers = rows(layer_rows())
     for id in 0..CLIPS {
-        let n = (clip_length(id) * RATE).to_u64()
-        let o = Vec.filled<f32>(n, 0.0)
-        let seed: u64 = 77 + id.to_u64() * 131
-        // What the softening takes away in strength is partly given back at the end.
-        let was: f32 = 0.0001
-        let left: f32 = 0.0001
-        for k in 0u64..6 {
-            // One noise band for the whole clip, at a steady loudness.
-            let c = std.f32.sqrt(edge[k] * edge[k + 1])
-            let w = 2.0 * PI * c / RATE
-            let al = std.f32.sin(w) * (edge[k + 1] - edge[k]) / (2.0 * c)
-            let cw = -2.0 * std.f32.cos(w)
-            let band = Vec.filled<f32>(n, 0.0)
-            let x1: f32 = 0.0
-            let x2: f32 = 0.0
-            let y1: f32 = 0.0
-            let y2: f32 = 0.0
-            let sum: f32 = 0.0
-            for i in 0..n {
-                seed = (seed * 1664525 + 1013904223) % 4294967296
-                let x = (seed >> 8).to_f32() / 8388608.0 - 1.0
-                let y = (al * (x - x2) - cw * y1 - (1.0 - al) * y2) / (1.0 + al)
-                x2 = x1
-                x1 = x
-                y2 = y1
-                y1 = y
-                band[i] = y
-                sum += y * y
-            }
-            let level = 1.0 / std.f32.sqrt(sum / n.to_f32() + 0.0000001)
-            let swell = RATE * (if k < 2 { 0.006 } else { 0.004 })
-            for h in hits {
-                if h[0].to_u32() != id { continue }
-                let from = (h[1] * RATE / 1000.0).to_u64()
-                let loud = h[2] * h[3 + k] / 100.0
-                let ms = clampf(h[9 + k], least[k], most[k])
-                let fade = std.f32.exp(-1000.0 / (ms * RATE))
-                let env: f32 = 1.0
-                if from >= n || loud < 0.0005 { continue }
-                was += loud * loud * h[9 + k]
-                left += loud * loud * keep[k] * keep[k] * ms
-                for i in from..n {
-                    let s = (i - from).to_f32()
-                    let rise = if s < swell { 0.5 - 0.5 * std.f32.cos(PI * s / swell) } else { 1.0 }
-                    o[i] += band[i] * level * loud * keep[k] * 0.82 * env * rise
-                    env *= fade
-                    if env < 0.001 { break }
-                }
-                for t in 0u64..3 {
-                    let hz = h[15 + t * 2]
-                    if hz < edge[k] && k > 0 || hz >= edge[k + 1] { continue }
-                    if t > 0 && rasps(hz, h[15]) || t > 1 && rasps(hz, h[17]) { continue }
-                    let note = if hz > 1500.0 { hz * 0.5 } else { hz }
-                    env = 1.0
-                    for i in from..n {
-                        let s = (i - from).to_f32()
-                        let rise = if s < swell { 0.5 - 0.5 * std.f32.cos(PI * s / swell) } else { 1.0 }
-                        o[i] += loud * sing[k] * h[16 + t * 2] / 100.0 * 0.62 * env * rise * std.f32.sin(2.0 * PI * note * s / RATE)
-                        env *= fade
-                        if env < 0.001 { break }
-                    }
-                }
+        let size = clip_size(id)
+        let o = Vec.filled<f32>((size[0] * RATE).to_u64(), 0.0)
+        let dust = Dust { s: 77 + id.to_u64() * 131 }
+        for l in layers {
+            if l[0].to_u32() != id { continue }
+            let from = l[1] / 1000.0
+            match l[3].to_u32() {
+                0 => add_thump(mut o, from, l[2], l[4], l[5], l[6], l[7])
+                5 => add_hiss(mut o, mut dust, from, l[2], l[4], 1.0, l[5], l[6], l[7])
+                6 => add_hiss(mut o, mut dust, from, l[2], l[4], l[5], 1.1, l[6], l[7])
+                7 => add_bits(mut o, mut dust, L_WOOD, from, l[2], l[4], l[5].to_u32(), l[6], l[7])
+                8 => add_bits(mut o, mut dust, L_STONE, from, l[2], l[4], l[5].to_u32(), l[6], l[7])
+                9 => add_bits(mut o, mut dust, L_METAL, from, l[2], l[4], l[5].to_u32(), l[6], l[7])
+                10 => add_rattle(mut o, mut dust, from, l[2], l[4], l[5].to_u32(), l[6], l[7])
+                _ => add_note(mut o, l[3].to_u32(), from, l[2], l[4], l[5], l[6], l[7])
             }
         }
-        soften(mut o, 4200.0)
-        let gain = clampf(std.f32.sqrt(std.f32.sqrt(was / left)), 1.0, 1.7)
+        soften(mut o, 8000.0)
         let top: f32 = 0.0
         for x in o { top = fmax(top, fmax(x, -x)) }
-        gain = fmin(gain, 0.8 / fmax(top, 0.001))
-        let end = fmin(0.05 * RATE, n.to_f32() * 0.3)
+        let gain = size[1] / fmax(top, 0.001)
+        let n = o.len()
+        let end = fmin(0.06 * RATE, n.to_f32() * 0.3)
         for i in 0..n {
             let rest = (n - 1 - i).to_f32()
             o[i] *= gain * (if rest < end { 0.5 - 0.5 * std.f32.cos(PI * rest / end) } else { 1.0 })

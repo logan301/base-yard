@@ -28,6 +28,7 @@ const S_LOCK: u32 = 31
 const S_SHOT: u32 = 32
 const S_HITMARK: u32 = 33
 const S_HEADSHOT: u32 = 34
+const S_NOTE: u32 = 35
 
 /// The sound sliders: everything, then one per kind of sound.
 pub const V_ALL: u64 = 0
@@ -39,7 +40,7 @@ pub const V_SCREEN: u64 = 5
 pub const V_RIFLE: u64 = 6
 
 fn channel(id: u32) -> u64 {
-    if id < S_FAIL { V_BUILD } else if id < S_OPEN { V_TOOLS } else if id < S_BREAK { V_SCREEN } else if id < S_SET_WOOD { V_BREAK } else if id < S_SHOT { V_THINGS } else { V_RIFLE }
+    if id < S_FAIL || id == S_NOTE { V_BUILD } else if id < S_OPEN { V_TOOLS } else if id < S_BREAK { V_SCREEN } else if id < S_SET_WOOD { V_BREAK } else if id < S_SHOT { V_THINGS } else { V_RIFLE }
 }
 
 /// How far the hammer reaches: to use its wheel, and to hit.
@@ -49,6 +50,8 @@ const SWING_REACH: f32 = 1.8
 const DEMO_REACH: f32 = 150.0
 /// How long E is held to pick something up.
 const PICK_TIME: f32 = 0.5
+/// Pieces built or upgraded within this many seconds of each other keep climbing the scale.
+const STREAK_TIME: f32 = 2.5
 pub const BELT: u64 = 6
 
 /// A piece on its way down.
@@ -96,6 +99,8 @@ pub struct Game {
     pub fov: f32
     pub vols: [f32; 7]
     pub snap: u32
+    /// What new building blocks are made of.
+    pub grade: u32
     pub fly_key: str
     pub snap_key: str
     pub demo_key: str
@@ -107,6 +112,9 @@ pub struct Game {
     pub rolls: u32
     /// When each sound last played.
     pub heard: Vec<f32>
+    /// How many pieces went up without a pause, and when the last one did.
+    pub streak: u32
+    pub streak_t: f32
     pub toast: str
     pub toast_t: f32
     pub save_t: f32
@@ -156,8 +164,8 @@ pub fn Game.new() -> Game {
         aim: NO_AIM, good: NO_AIM, hover: NO_HIT
         ring: false, ring_x: 0.0, ring_y: 0.0, ring_sel: 0, acts: [], on: 0
         keys: [], stick_x: 0.0, stick_z: 0.0, falling: [], swing: 0.0, hit_due: false, bob: 0.0, walked: 0.0
-        sens: 1.0, swipe: 100.0, fov: 90.0, vols: [70.0, 100.0, 100.0, 100.0, 100.0, 100.0, 60.0], snap: 2, fly_key: "KeyN", snap_key: "ShiftLeft", demo_key: "KeyR", dummy_key: "KeyT", asking: 0, note: ""
-        time: 0.0, rolls: 0, heard: Vec.filled<f32>(CLIPS.to_u64(), -1.0), toast: "", toast_t: 0.0, save_t: 0.0, grass: scatter(5200, 0.0, 52.0, 2000, 0.7, 1.5), mow: true, tidy: false
+        sens: 1.0, swipe: 100.0, fov: 90.0, vols: [70.0, 100.0, 100.0, 100.0, 100.0, 100.0, 60.0], snap: 2, grade: G_TWIG, fly_key: "KeyN", snap_key: "ShiftLeft", demo_key: "KeyR", dummy_key: "KeyT", asking: 0, note: ""
+        time: 0.0, rolls: 0, heard: Vec.filled<f32>(CLIPS.to_u64(), -1.0), streak: 0, streak_t: -9.0, toast: "", toast_t: 0.0, save_t: 0.0, grass: scatter(5200, 0.0, 52.0, 2000, 0.7, 1.5), mow: true, tidy: false
         ui: Vec.filled<str>(U_COUNT, "?"), bag: false, tab: 0, find: "", over: BLOCK, pics: move pics, want: [], meshes: []
         press: false, press_t: 0.0, press_at: v3(0.0, 0.0, 0.0), use_t: -1.0, use_id: 0
         touch: false, pin: false, pads: 0, dummies: [], gun: Gun.new(), cross: 0, gun_pic: false, lit: false, range_lit: false
@@ -181,12 +189,28 @@ fn Game.say(mut g: Game, s: str) {
 
 /// `vary` is the random spread in pitch, as in the game's own sound settings.
 fn Game.play(mut g: Game, id: u32, vol: f32, vary: f32) needs { Host } {
+    g.rolls += 1
+    g.play_at(id, vol, 1.0 + (dice(g.rolls) * 2.0 - 1.0) * vary)
+}
+
+fn Game.play_at(mut g: Game, id: u32, vol: f32, rate: f32) needs { Host } {
     // A falling base would play the same crash dozens of times at once, which only makes it loud and harsh.
     let gap: f32 = if id >= S_BREAK && id < S_SET_WOOD { 0.1 } else { 0.03 }
     if g.time - g.heard[id.to_u64()] < gap { return }
     g.heard[id.to_u64()] = g.time
-    g.rolls += 1
-    Host.play(id, g.vols[V_ALL] * g.vols[channel(id)] / 10000.0 * vol, 1.0 + (dice(g.rolls) * 2.0 - 1.0) * vary)
+    Host.play(id, g.vols[V_ALL] * g.vols[channel(id)] / 10000.0 * vol, rate)
+}
+
+/// The next note of the scale, as a playing speed: building without a pause climbs it.
+fn Game.next_note(mut g: Game) -> f32 {
+    g.streak = if g.time - g.streak_t < STREAK_TIME { g.streak + 1 } else { 0 }
+    g.streak_t = g.time
+    climb(g.streak)
+}
+
+/// The knock of a block going up, by what it is made of.
+fn Game.knock(mut g: Game, grade: u32) needs { Host } {
+    if grade < G_STONE { g.play(S_PLACE + g.rolls % 3, 1.0, 0.02) } else { g.play(if grade == G_STONE { S_STONE } else { S_METAL }, 1.0, 0.02) }
 }
 
 fn Game.let_go(mut g: Game) {
@@ -294,8 +318,16 @@ fn Game.place(mut g: Game) needs { Host } {
     if h.item == BLOCK {
         let x = piece(h.kind, G_TWIG, at.p, 0.0)
         x.q = at.q
-        let _ = g.world.add(x, g.rules)
-        g.play(S_PLACE + g.rolls % 3, 1.0, 0.02)
+        let i = g.world.add(x, g.rules)
+        let by = NOBODY
+        // Placed as twig, then upgraded by the same rule as the hammer.
+        if g.grade > G_TWIG {
+            if g.world.fits(i, g.rules, mut by) == E_OK { g.world.regrade(i, g.grade, g.rules) } else { g.say("No room for ${grade_name(g.grade)} here, placed as Twig") }
+        }
+        let made = g.world.ps[i].grade
+        g.knock(made)
+        let note = g.next_note()
+        g.play_at(S_NOTE, 0.5, semitones(note))
     } else {
         let x = thing(g.rules, h.item, at.p, at.q)
         if at.host < g.world.ps.len() {
@@ -346,15 +378,15 @@ fn Game.act(mut g: Game, a: u32) needs { Host } {
     if a <= G_TOP {
         if a <= p.grade { return }
         let by = NOBODY
-        if info.vol_up && g.world.crowded(g.rules, p.kind, p.who(), p.p, p.q, 0, i, L_BUILD, mut by) != E_OK {
+        if g.world.fits(i, g.rules, mut by) != E_OK {
             g.say(if by < g.world.ps.len() { "Blocked by ${g.name_of(g.world.ps[by])}" } else { why(E_SPACE) })
             return
         }
         g.world.regrade(i, a, g.rules)
-        g.play(S_UPGRADE + a, 0.75, 0.0)
-        if a == G_STONE { g.play(S_STONE, 1.0, 0.03) }
-        if a >= G_METAL { g.play(S_METAL, 1.0, 0.04) }
-        if a == G_WOOD { g.play(S_PLACE, 1.0, 0.02) }
+        g.knock(a)
+        // Higher grades already end on high notes, so the climb stops earlier.
+        let note = fmin(g.next_note(), 9.0)
+        g.play_at(S_UPGRADE + a, 0.75, semitones(note))
     } else if a == 7 {
         g.world.remove(i, g.rules)
         g.breaks(p)
@@ -680,6 +712,10 @@ pub fn Game.action(mut g: Game, a: str) needs { Host } {
             g.snap = (n % 3).to_u32()
             g.keep_set()
         }
+        "grade" => {
+            g.grade = (n % GRADES.to_u64()).to_u32()
+            g.keep_set()
+        }
         "fly" => g.fly(),
         _ => {}
     }
@@ -871,7 +907,7 @@ pub fn Game.type_in(mut g: Game, name: str, v: str) { if name == "find" { g.find
 fn Game.keep_set(g: Game) needs { Host } {
     let s = "${g.swipe.to_u32()},${g.fov.to_u32()},${g.snap},${g.fly_key},${g.snap_key}"
     for i in 0u64..6 { s.push(",${g.vols[i].to_u32()}") }
-    s.push(",${g.demo_key},${short_num(g.sens)},${g.dummy_key},${g.vols[V_RIFLE].to_u32()}")
+    s.push(",${g.demo_key},${short_num(g.sens)},${g.dummy_key},${g.vols[V_RIFLE].to_u32()},${g.grade}")
     Host.save(bytes("set3"), bytes(s))
 }
 
@@ -946,7 +982,7 @@ pub fn Game.load(mut g: Game, key: str, val: str) needs { Host } {
         return
     }
     let v = val.split(",")
-    if key == "set2" && v.len() == 3 || key == "set3" && v.len() >= 11 && v.len() <= 15 {
+    if key == "set2" && v.len() == 3 || key == "set3" && v.len() >= 11 && v.len() <= 16 {
         g.swipe = num_in(v[0], 100.0, 10.0, 300.0)
         g.sens = if v.len() >= 13 { num_in(v[12], 1.0, SENS_LO, SENS_HI) } else { old_sens(g.swipe) }
         g.fov = num_in(v[1], 90.0, 70.0, 110.0)
@@ -959,7 +995,8 @@ pub fn Game.load(mut g: Game, key: str, val: str) needs { Host } {
         if v[4].len() > 0 { g.snap_key = v[4].clone() }
         for i in 0u64..6 { g.vols[i] = num_in(v[5 + i], 100.0, 0.0, 100.0) }
         if v.len() >= 12 && v[11].len() > 0 { g.demo_key = v[11].clone() }
-        if v.len() == 15 {
+        if v.len() == 16 { g.grade = num_in(v[15], 0.0, 0.0, G_TOP.to_f32()).to_u32() }
+        if v.len() >= 15 {
             if v[13].len() > 0 { g.dummy_key = v[13].clone() }
             g.vols[V_RIFLE] = num_in(v[14], 60.0, 0.0, 100.0)
         } else {
@@ -1014,7 +1051,7 @@ fn Game.hud(mut g: Game) needs { Host } {
     g.show(U_BELT, belt)
     let at = if g.ring && g.slot == 1 { g.world.find(g.on) } else { NOBODY }
     if g.ring && g.slot == 1 && at == NOBODY { g.ring = false }
-    let wheel = if !g.ring { "" } else if g.slot == 0 { plan_wheel(g.rules, g.ring_sel.to_u32()) } else { hammer_wheel(g.rules, g.world.ps[at], g.acts, g.ring_sel) }
+    let wheel = if !g.ring { "" } else if g.slot == 0 { plan_wheel(g.rules, g.ring_sel.to_u32(), g.grade) } else { hammer_wheel(g.rules, g.world.ps[at], g.acts, g.ring_sel) }
     g.show(U_WHEEL, wheel)
     let info = info_html(g)
     g.show(U_INFO, info)
