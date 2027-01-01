@@ -225,6 +225,10 @@
     if (e.pointerType === 'mouse') grab();
   });
   addEventListener('pointermove', (e) => {
+    // A mouse button that changes while another is held comes as a move, not as a pointerdown or pointerup.
+    if (e.pointerType === 'mouse' && e.button >= 0 && app.classList.contains('playing') && (locked || !e.target.closest?.('[data-a]'))) {
+      call('by_press', game, e.button, e.buttons & [1, 4, 2][e.button] ? 1 : 0);
+    }
     if (locked || (e.buttons & 2 && e.pointerType === 'mouse')) return call('by_look', game, e.movementX, e.movementY);
     if (!drag || drag.id !== e.pointerId) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
@@ -236,7 +240,7 @@
     if (drag && drag.id === e.pointerId) {
       if (drag.far < 6 && e.pointerType === 'mouse' && !locked) call('by_press', game, 0, 1);
       drag = null;
-      return;
+      if (e.button !== 2) return;
     }
     if (e.pointerType === 'mouse') call('by_press', game, e.button, 0);
   });

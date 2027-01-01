@@ -73,8 +73,8 @@ pub struct Game {
     pub ring_y: f32
     pub ring_sel: u64
     pub acts: Vec<u32>
-    /// The piece the hammer's wheel was opened on.
-    pub on: u64
+    /// The id of the piece the hammer's wheel was opened on.
+    pub on: u32
     pub keys: Vec<str>
     pub stick_x: f32
     pub stick_z: f32
@@ -299,8 +299,8 @@ fn Game.land_hit(mut g: Game) needs { Host } {
 }
 
 fn Game.act(mut g: Game, a: u32) needs { Host } {
-    if g.on >= g.world.ps.len() { return }
-    let i = g.on
+    let i = g.world.find(g.on)
+    if i == NOBODY { return }
     let p = g.world.ps[i]
     let info = g.rules.info[p.kind.to_u64()]
     if a <= G_TOP {
@@ -406,6 +406,8 @@ fn Game.end_use(mut g: Game) needs { Host } {
 }
 
 fn Game.pick_up(mut g: Game, i: u64) needs { Host } {
+    // A wheel may be open on the very thing that goes.
+    g.ring = false
     g.world.remove(i, g.rules)
     g.play(S_PICK, 1.0, 0.04)
     g.changed()
@@ -418,9 +420,10 @@ fn Game.open_ring(mut g: Game) needs { Host } {
     g.ring_y = 0.0
     if g.slot > 1 { return }
     if g.slot == 0 { g.ring_sel = g.plan_kind.to_u64() } else {
-        if !g.hover.ok || g.hover.t > REACH { return }
-        g.on = g.hover.idx
-        g.acts = acts_for(g.world.ps[g.on], g.rules)
+        if !g.hover.ok || g.hover.t > REACH || g.hover.idx >= g.world.ps.len() { return }
+        let p = g.world.ps[g.hover.idx]
+        g.on = p.id
+        g.acts = acts_for(p, g.rules)
         g.ring_sel = 0
         if g.acts.len() == 0 { return }
     }
@@ -805,7 +808,9 @@ fn Game.hud(mut g: Game) needs { Host } {
     g.show(U_TOAST, toast)
     let belt = belt_html(g)
     g.show(U_BELT, belt)
-    let wheel = if !g.ring { "" } else if g.slot == 0 { plan_wheel(g.rules, g.ring_sel.to_u32()) } else { hammer_wheel(g.rules, g.world.ps[g.on], g.acts, g.ring_sel) }
+    let at = if g.ring && g.slot == 1 { g.world.find(g.on) } else { NOBODY }
+    if g.ring && g.slot == 1 && at == NOBODY { g.ring = false }
+    let wheel = if !g.ring { "" } else if g.slot == 0 { plan_wheel(g.rules, g.ring_sel.to_u32()) } else { hammer_wheel(g.rules, g.world.ps[at], g.acts, g.ring_sel) }
     g.show(U_WHEEL, wheel)
     let info = info_html(g)
     g.show(U_INFO, info)
