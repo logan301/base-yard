@@ -670,3 +670,21 @@ test "an open door stays open, and furniture makes way in a huge base" {
     assert k.left_out == 10
     assert k.ps[MAX_PIECES - 1].is_block()
 }
+
+test "the mouse turns as far as in the game" {
+    // 360 degrees at sensitivity 0.2 and a field of view of 90 takes 13,333 steps: 42.3 cm at 800 DPI.
+    let steps = 2.0 * PI / mouse_turn(0.2, 90.0)
+    assert steps > 13330.0 && steps < 13337.0
+    // A wider view turns faster.
+    let more = mouse_turn(1.0, 90.0) / mouse_turn(1.0, 75.0)
+    assert more > 1.1999 && more < 1.2001
+}
+
+test "sensitivity is written the way people type it" {
+    assert short_num(0.8) == "0.8"
+    assert short_num(0.425) == "0.425"
+    assert short_num(1.0) == "1"
+    assert short_num(0.05) == "0.05"
+    assert short_num(12.34) == "12.34"
+    assert short_num(old_sens(100.0)) == "0.93"
+}

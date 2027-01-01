@@ -98,7 +98,9 @@
   let touch = false;
   const grab = () => {
     if (touch) return;
-    try { view.requestPointerLock()?.catch?.(() => {}); } catch {}
+    // Straight from the mouse, as the game reads it, without Windows' pointer speed. Browsers that can't do that get the plain lock.
+    const plain = () => { try { view.requestPointerLock()?.catch?.(() => {}); } catch {} };
+    try { view.requestPointerLock({ unadjustedMovement: true })?.catch?.((e) => { if (e.name === 'NotSupportedError') plain(); }); } catch { plain(); }
   };
   // Stays in the page: a loose file input can be thrown away before its file arrives.
   const picker = $('picker');
@@ -205,7 +207,7 @@
     if (was && !locked && wantLock) call('by_ui', game, 'pause');
   });
   addEventListener('keydown', (e) => {
-    const typing = e.target.matches?.('input[type=search]');
+    const typing = e.target.matches?.('input[type=search],input[type=number]');
     if (typing && e.key === 'Enter') e.target.blur();
     if (typing && e.code !== 'Tab' && e.code !== 'Escape' || e.metaKey || e.altKey) return;
     if (typing) e.target.blur();
@@ -265,8 +267,16 @@
   });
   app.addEventListener('input', (e) => {
     const { i, t } = e.target.dataset;
-    if (i) call('by_set', game, i, +e.target.value);
+    // A half-typed number waits until it is one the setting can take.
+    if (i && e.target.value !== '' && !e.target.validity.rangeUnderflow && !e.target.validity.rangeOverflow) {
+      call('by_set', game, i, +e.target.value);
+      for (const o of app.querySelectorAll(`[data-i="${i}"]`)) { if (o !== e.target) o.value = e.target.value; o.dataset.ok = e.target.value; }
+    }
     if (t) { call('by_text', game, t, e.target.value); $('grid').scrollTop = 0; }
+  });
+  app.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.type === 'number' && (t.value === '' || t.validity.rangeUnderflow || t.validity.rangeOverflow)) t.value = t.dataset.ok ?? t.defaultValue;
   });
   // The inventory: hover and press a number, click, or drag to and from the belt.
   $('bag').addEventListener('pointerover', (e) => call('by_ui', game, 'over:' + (e.target.closest('[data-over]')?.dataset.over ?? 9999)));

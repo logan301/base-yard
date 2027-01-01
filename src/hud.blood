@@ -241,6 +241,13 @@ fn slider(name: str, id: str, lo: u32, hi: u32, v: f32) -> str {
     "<label><span>$name</span><input type=\"range\" min=\"$lo\" max=\"$hi\" step=\"any\" value=\"${v.to_u32()}\" data-i=\"$id\"></label>"
 }
 
+/// A slider with a box beside it, for typing the exact number. The page keeps the two in step.
+fn dial(name: str, id: str, lo: str, hi: str, step: str, most: str, v: str) -> str {
+    let o = "<label class=\"dial\"><span>$name</span><input type=\"range\" min=\"$lo\" max=\"$hi\" step=\"$step\" value=\"$v\" data-i=\"$id\">"
+    o.push("<input type=\"number\" min=\"$lo\" max=\"$most\" step=\"$step\" value=\"$v\" data-i=\"$id\" aria-label=\"$name\"></label>")
+    o
+}
+
 fn key_row(g: Game, name: str, which: u32, code: str) -> str {
     let text = if g.asking == which { "Press a key" } else { key_name(code) }
     "<div class=\"row\"><span>$name</span><button${if g.asking == which { " class=\"on\"" } else { "" }} data-a=\"ask:$which\">$text</button></div>"
@@ -273,8 +280,14 @@ pub fn menu_html(g: Game) -> str {
     o.push("<div class=\"row\"><span>Snapping</span><div class=\"pick3\">")
     for i in 0u32..3 { o.push("<button${if g.snap == i { " class=\"on\"" } else { "" }} data-a=\"snap:$i\">${match i { 0 => "Off", 1 => "Simple", _ => "Advanced" }}</button>") }
     o.push("</div></div>")
-    o.push(slider(if g.touch { "Look speed" } else { "Mouse" }, "sens", 10, 300, g.sens))
-    o.push(slider("Field of view", "fov", 70, 110, g.fov))
+    if g.touch {
+        o.push(slider("Look speed", "swipe", 10, 300, g.swipe))
+        o.push(slider("Field of view", "fov", 70, 110, g.fov))
+    } else {
+        o.push(dial("Mouse sensitivity", "sens", "0.01", "2", "0.01", "20", short_num(g.sens)))
+        o.push(dial("Field of view", "fov", "70", "110", "1", "110", "${g.fov.to_u32()}"))
+        o.push("<p class=\"tip\">Copy both numbers from Rust's options and the mouse turns the same. In Rust, a wider view also turns faster.</p>")
+    }
     o.push("<h2>Sound</h2><p class=\"tip\">These aren't Rust's official sounds. We recommend turning them down or muting them.</p>")
     for i in 0u64..6 {
         let name = match i { 0 => "Everything", 1 => "Building", 2 => "Hammer and plan", 3 => "Things breaking", 4 => "Doors and items", _ => "Menus" }

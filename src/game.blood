@@ -83,7 +83,10 @@ pub struct Game {
     pub hit_due: bool
     pub bob: f32
     pub walked: f32
+    /// The same number as input.sensitivity in the game.
     pub sens: f32
+    /// How fast a finger turns the view, in percent.
+    pub swipe: f32
     pub fov: f32
     pub vols: [f32; 6]
     pub snap: u32
@@ -134,7 +137,7 @@ pub fn Game.new() -> Game {
         aim: NO_AIM, good: NO_AIM, hover: NO_HIT
         ring: false, ring_x: 0.0, ring_y: 0.0, ring_sel: 0, acts: [], on: 0
         keys: [], stick_x: 0.0, stick_z: 0.0, falling: [], swing: 0.0, hit_due: false, bob: 0.0, walked: 0.0
-        sens: 100.0, fov: 90.0, vols: [70.0, 100.0, 100.0, 100.0, 100.0, 100.0], snap: 2, fly_key: "KeyN", snap_key: "ShiftLeft", demo_key: "KeyR", asking: 0, note: ""
+        sens: 1.0, swipe: 100.0, fov: 90.0, vols: [70.0, 100.0, 100.0, 100.0, 100.0, 100.0], snap: 2, fly_key: "KeyN", snap_key: "ShiftLeft", demo_key: "KeyR", asking: 0, note: ""
         time: 0.0, rolls: 0, toast: "", toast_t: 0.0, save_t: 0.0, grass: scatter(5200, 0.0, 52.0, 2000, 0.7, 1.5), mow: true
         ui: Vec.filled<str>(U_COUNT, "?"), bag: false, tab: 0, find: "", over: BLOCK, pics: move pics, want: [], meshes: []
         press: false, press_t: 0.0, press_at: v3(0.0, 0.0, 0.0), use_t: -1.0, use_id: 0
@@ -758,12 +761,16 @@ pub fn Game.look(mut g: Game, dx: f32, dy: f32) needs { Host } {
         }
         return
     }
-    let k = g.sens / 100.0 * 0.0022
+    let k = if g.touch { g.swipe / 100.0 * 0.0022 } else { mouse_turn(g.sens, g.fov) }
     g.me.yaw += dx * k
     if g.me.yaw > PI { g.me.yaw -= 2.0 * PI }
     if g.me.yaw < -PI { g.me.yaw += 2.0 * PI }
     g.me.pitch = clampf(g.me.pitch - dy * k, -1.54, 1.54)
 }
+
+/// How far the view turns for one step of the mouse, in radians. The game takes the mouse axis (0.05 a step), times 3,
+/// times the sensitivity, times a hundredth of the field of view, as degrees.
+pub fn mouse_turn(sens: f32, fov: f32) -> f32 { rad(0.05 * 3.0 * sens * fov / 100.0) }
 
 /// Button 0 is left, 2 is right.
 pub fn Game.press(mut g: Game, button: u32, down: bool) needs { Host } {
@@ -796,7 +803,8 @@ pub fn Game.set(mut g: Game, name: str, v: f32) needs { Host } {
     if !std.f32.is_finite(v) { return }
     let fresh = g.open && g.ui[U_PANEL] == menu_html(g)
     match name {
-        "sens" => g.sens = clampf(v, 10.0, 300.0),
+        "sens" => if v > 0.0 { g.sens = clampf(v, SENS_LO, SENS_HI) },
+        "swipe" => g.swipe = clampf(v, 10.0, 300.0),
         "fov" => g.fov = clampf(v, 70.0, 110.0),
         "vol0" | "vol1" | "vol2" | "vol3" | "vol4" | "vol5" => g.vols[(bytes(name)[3] - 48).to_u64()] = clampf(v, 0.0, 100.0),
         _ => {}
@@ -809,11 +817,29 @@ pub fn Game.set(mut g: Game, name: str, v: f32) needs { Host } {
 pub fn Game.type_in(mut g: Game, name: str, v: str) { if name == "find" { g.find = v.lower() } }
 
 fn Game.keep_set(g: Game) needs { Host } {
-    let s = "${g.sens.to_u32()},${g.fov.to_u32()},${g.snap},${g.fly_key},${g.snap_key}"
+    let s = "${g.swipe.to_u32()},${g.fov.to_u32()},${g.snap},${g.fly_key},${g.snap_key}"
     for v in g.vols { s.push(",${v.to_u32()}") }
-    s.push(",${g.demo_key}")
+    s.push(",${g.demo_key},${short_num(g.sens)}")
     Host.save(bytes("set3"), bytes(s))
 }
+
+pub const SENS_LO: f32 = 0.01
+pub const SENS_HI: f32 = 20.0
+
+/// A number with up to three decimals and no spare zeros: 0.8, 0.425, 1.
+pub fn short_num(v: f32) -> str {
+    let n = (v * 1000.0 + 0.5).to_u32()
+    let s = "${n / 1000}"
+    let r = n % 1000
+    if r == 0 { return s }
+    s.push(".${r / 100}")
+    if r % 100 > 0 { s.push("${r / 10 % 10}") }
+    if r % 10 > 0 { s.push("${r % 10}") }
+    s
+}
+
+/// Settings saved before the mouse used the game's own number: a percentage, where 100 turned 0.0022 radians a step.
+pub fn old_sens(percent: f32) -> f32 { (percent / 100.0 * 0.0022 / mouse_turn(1.0, 90.0) * 100.0 + 0.5).to_u32().to_f32() / 100.0 }
 
 fn count_text(n: u64) -> str { if n == 1 { "1 piece" } else { "$n pieces" } }
 
@@ -868,8 +894,9 @@ pub fn Game.load(mut g: Game, key: str, val: str) needs { Host } {
         return
     }
     let v = val.split(",")
-    if key == "set2" && v.len() == 3 || key == "set3" && (v.len() == 11 || v.len() == 12) {
-        g.sens = num_in(v[0], 100.0, 10.0, 300.0)
+    if key == "set2" && v.len() == 3 || key == "set3" && v.len() >= 11 && v.len() <= 13 {
+        g.swipe = num_in(v[0], 100.0, 10.0, 300.0)
+        g.sens = if v.len() == 13 { num_in(v[12], 1.0, SENS_LO, SENS_HI) } else { old_sens(g.swipe) }
         g.fov = num_in(v[1], 90.0, 70.0, 110.0)
         if v.len() == 3 {
             g.vols[0] = num_in(v[2], 70.0, 0.0, 100.0)
@@ -879,7 +906,7 @@ pub fn Game.load(mut g: Game, key: str, val: str) needs { Host } {
         if v[3].len() > 0 { g.fly_key = v[3].clone() }
         if v[4].len() > 0 { g.snap_key = v[4].clone() }
         for i in 0u64..6 { g.vols[i] = num_in(v[5 + i], 100.0, 0.0, 100.0) }
-        if v.len() == 12 && v[11].len() > 0 { g.demo_key = v[11].clone() }
+        if v.len() >= 12 && v[11].len() > 0 { g.demo_key = v[11].clone() }
     }
     if key == "belt3" {
         for i in 0..v.len() { for n in 0..g.rules.items.len() { if i + 2 < BELT && g.rules.items[n].code == v[i] { g.belt[i + 2] = n.to_u32() } } }
