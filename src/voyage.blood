@@ -82,7 +82,8 @@ fn Game.to_start(mut g: Game) {
     if g.world.sea {
         g.me.p = v3(0.0, STAND_Y, -0.9)
         g.me.yaw = PI
-        g.me.pitch = -0.5
+        // Down far enough that the first hull in hand already sits on the netting.
+        g.me.pitch = -0.64
     } else {
         g.me.p = v3(0.0, land(0.0, -6.0), -6.0)
         g.me.yaw = 0.0
