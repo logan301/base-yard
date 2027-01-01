@@ -254,7 +254,9 @@ fn touch_help() -> str {
 }
 
 pub fn menu_html(g: Game) -> str {
-    let o = "<div class=\"menu\"><h1>Base Yard</h1><button class=\"go\" data-a=\"play\">${if g.begun { "Keep building" } else { "Build" }}</button><div class=\"cols\"><section><h2>Controls</h2>"
+    let o = "<div class=\"menu\"><h1>Base Yard</h1><button class=\"go\" data-a=\"play\">${if g.begun { "Keep building" } else { "Build" }}</button>"
+    if !g.begun && !g.touch { o.push("<p class=\"tip\">This will be laggy if graphics acceleration is off in your browser's settings.</p>") }
+    o.push("<div class=\"cols\"><section><h2>Controls</h2>")
     if g.touch { o.push(touch_help()) } else {
     o.push("<dl><dt><kbd>1</kbd> to <kbd>6</kbd></dt><dd>Plan, hammer, your items</dd><dt><kbd>Tab</kbd></dt><dd>Inventory</dd><dt>Left click</dt><dd>Place, or swing the hammer</dd><dt>Hold right click</dt><dd>Plan or hammer wheel</dd><dt><kbd>R</kbd></dt><dd>Rotate the piece in hand</dd>")
     o.push("<dt><kbd>${key_name(g.demo_key)}</kbd></dt><dd>Demolish what you look at${if g.demo_key == "KeyR" { ", hammer in hand" } else { "" }}</dd>")
