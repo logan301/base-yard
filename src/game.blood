@@ -794,12 +794,15 @@ pub fn Game.wheel(mut g: Game, d: f32) needs { Host } {
 
 pub fn Game.set(mut g: Game, name: str, v: f32) needs { Host } {
     if !std.f32.is_finite(v) { return }
+    let fresh = g.open && g.ui[U_PANEL] == menu_html(g)
     match name {
         "sens" => g.sens = clampf(v, 10.0, 300.0),
         "fov" => g.fov = clampf(v, 70.0, 110.0),
         "vol0" | "vol1" | "vol2" | "vol3" | "vol4" | "vol5" => g.vols[(bytes(name)[3] - 48).to_u64()] = clampf(v, 0.0, 100.0),
         _ => {}
     }
+    // The slider already shows its new place. Sending the menu again would replace it in the middle of a drag.
+    if fresh { g.ui[U_PANEL] = menu_html(g) }
     g.keep_set()
 }
 

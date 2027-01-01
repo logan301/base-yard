@@ -238,7 +238,7 @@ pub fn key_name(code: str) -> str {
 }
 
 fn slider(name: str, id: str, lo: u32, hi: u32, v: f32) -> str {
-    "<label><span>$name</span><input type=\"range\" min=\"$lo\" max=\"$hi\" value=\"${v.to_u32()}\" data-i=\"$id\"></label>"
+    "<label><span>$name</span><input type=\"range\" min=\"$lo\" max=\"$hi\" step=\"any\" value=\"${v.to_u32()}\" data-i=\"$id\"></label>"
 }
 
 fn key_row(g: Game, name: str, which: u32, code: str) -> str {
