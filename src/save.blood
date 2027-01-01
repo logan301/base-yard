@@ -1,7 +1,7 @@
 /// Bases as short text codes, for saving your base.
 namespace yard
 
-pub const MAX_PIECES: u64 = 2500
+pub const MAX_PIECES: u64 = 6000
 const REC: u64 = 10
 const IS_ITEM: u8 = 255
 

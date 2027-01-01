@@ -543,3 +543,130 @@ test "a downloaded base can be uploaded again" {
     // Cut off halfway through.
     assert read_base_file(file[0..file.len() - 9].clone(), r) is .None
 }
+
+// ── Bases from building servers ───────────────────────────────────────
+
+/// One entry of a CopyPaste file. Angles are radians for things that stand by themselves.
+fn entry(path: str, p: V3, turn: f32, more: str) -> str {
+    "{\"prefabname\":\"assets/prefabs/$path.prefab\",\"skinid\":0,\"flags\":{\"Reserved8\":true},\"pos\":{\"x\":\"${p.x}\",\"y\":\"${p.y}\",\"z\":\"${p.z}\"},\"rot\":{\"x\":\"0\",\"y\":\"$turn\",\"z\":\"0\"},\"ownerid\":76561190000000000$more}"
+}
+
+/// The yard as the plugin would save it with the builder at `from`, facing `way`.
+fn copied_file(w: World, r: Rules, from: V3, way: f32, lock: str, extra: str) -> str {
+    let names = block_prefabs().split("\n")
+    let list: Vec<str> = []
+    for p in w.ps {
+        if p.kin { continue }
+        let at = p.p.sub(from).turn(-way)
+        let turn = p.q.yaw() - way
+        if p.is_block() {
+            list.push(entry("building core/x/${names[p.kind.to_u64()].trim()}", at, turn, ",\"grade\":${p.grade}"))
+            continue
+        }
+        let code = r.items[p.item.to_u64()].code
+        let name = code.clone()
+        for l in item_prefabs().split("\n") { if l.trim().ends_with(" $code") { name = l.trim().split(" ")[0].clone() } }
+        list.push(entry("deployable/x/$name", at, turn, if code.starts_with("door") { lock.clone() } else { "" }))
+    }
+    "{\"default\":{\"position\":{\"x\":\"0\"}},\"entities\":[${std.text.join(list, ",")}$extra],\"protocol\":{\"items\":2}}"
+}
+
+const NEW_LOCK: str = ",\"children\":[{\"prefabname\":\"assets/prefabs/locks/keypad/lock.code.prefab\",\"flags\":{\"Locked\":true},\"pos\":{\"x\":\"0\",\"y\":\"0\",\"z\":\"0\"},\"rot\":{\"x\":\"0\",\"y\":\"0\",\"z\":\"0\"},\"parentbone\":\"lock\",\"slot\":0,\"code\":\"1234\"}]"
+const OLD_LOCK: str = ",\"lock\":{\"prefabname\":\"assets/prefabs/locks/keypad/lock.code.prefab\",\"code\":\"1234\"}"
+
+fn home(r: Rules) -> World {
+    let w = slab_world(r)
+    let _ = put(mut w, r, K_DOORWAY, v3(0.0, 2.1, 0.0), v3(0.0, 1.6, 1.5))
+    let _ = set(mut w, r, item(r, "door.hinged.metal"), v3(0.0, 2.1, -0.9), v3(0.0, 1.7, 1.5))
+    let _ = set(mut w, r, item(r, "lock.code"), v3(0.0, 2.1, -0.4), v3(0.1, 1.7, 1.5))
+    let _ = set(mut w, r, item(r, "cupboard.tool"), v3(0.0, 2.1, 0.9), v3(0.0, 0.6, -0.6))
+    w
+}
+
+test "a base copied off a building server loads as the same base" {
+    let r = Rules.only(["door.hinged.metal", "lock.code", "cupboard.tool"])
+    let w = home(r)
+    assert w.ps.len() == 5
+    w.ps[0].grade = G_METAL
+    for way in [0.0f32, 0.7, 2.9, -1.3] {
+        for lock in [NEW_LOCK, OLD_LOCK] {
+            let text = copied_file(w, r, v3(5.0, -3.0, 11.0), way, lock, "")
+            assert looks_copied(text)
+            let .Some(c) = read_copied(text, r) else {
+                assert false
+                return
+            }
+            assert c.left_out == 0
+            let q = World.new()
+            q.load(c.ps, r)
+            assert q.settle(r) == 0
+            assert q.ps.len() == 5
+            assert q.ps[0].grade == G_METAL
+            // Everything is as far from everything else as it was, whatever order it came in.
+            for a in w.ps { for b in w.ps {
+                let d = a.p.sub(b.p).len()
+                for x in q.ps { for y in q.ps {
+                    if x.who() == a.who() && y.who() == b.who() { assert near(x.p.sub(y.p).len(), d) }
+                } }
+            } }
+            let hung = false
+            for x in q.ps {
+                if x.is_block() { continue }
+                let h = q.find(x.host)
+                let code = r.items[x.item.to_u64()].code
+                if code == "lock.code" { hung = x.kin && x.leaf == 1 && !q.ps[h].is_block() }
+                if code == "cupboard.tool" { assert q.ps[h].kind == K_FOUND }
+            }
+            assert hung
+            for x in q.ps { if x.kind == K_FOUND { assert x.p.y > land(x.p.x, x.p.z) && x.p.y < land(x.p.x, x.p.z) + 1.0 } }
+            // And it can be saved like any other.
+            assert decode_base(encode_base(q, r), r) is .Some(_)
+        }
+    }
+}
+
+test "odd things in a copied base are left out, and broken files turned down" {
+    let r = Rules.only(["door.hinged.metal", "lock.code", "cupboard.tool"])
+    let w = home(r)
+    let car = entry("vehicles/car", v3(0.0, 0.0, 0.0), 0.0, "")
+    let far = entry("building core/wall/wall", v3(900.0, 0.0, 0.0), 0.0, ",\"grade\":2")
+    let text = copied_file(w, r, v3(0.0, 0.0, 0.0), 0.0, NEW_LOCK, ",$car,{\"skinid\":4}")
+    let .Some(c) = read_copied(text, r) else {
+        assert false
+        return
+    }
+    assert c.ps.len() == 5
+    assert c.left_out == 2
+    // Some servers write 1,5 for 1.5.
+    let comma = entry("building core/foundation/foundation", v3(1.5, 0.25, 0.0), 0.0, ",\"grade\":4").replace("1.5", "1,5").replace("0.25", "0,25")
+    let two = entry("building core/foundation/foundation", v3(4.5, 0.25, 0.0), 0.0, ",\"grade\":4")
+    let .Some(k) = read_copied("\n {\"entities\":[$comma,$two]}", r) else {
+        assert false
+        return
+    }
+    assert near(k.ps[0].p.x, -1.5)
+    assert near(k.ps[1].p.x, 1.5)
+    assert k.ps[0].grade == G_TOP
+    for bad in ["{", "{}", "{\"entities\":4}", "{\"entities\":[]}", "{\"entities\":[$car]}", text[0..text.len() / 2].clone(), "{\"entities\":[$far"] { assert read_copied(bad, r) is .None }
+    assert !looks_copied(base_file(w, r))
+}
+
+test "an open door stays open, and furniture makes way in a huge base" {
+    let r = Rules.only(["door.hinged.metal", "box.wooden.large"])
+    let door = entry("building/door.hinged/door.hinged.metal", v3(0.0, 0.0, 0.0), 0.0, "").replace("Reserved8", "Open")
+    let .Some(c) = read_copied("{\"entities\":[$door]}", r) else {
+        assert false
+        return
+    }
+    assert c.ps[0].open
+    let list: Vec<str> = []
+    for i in 0u64..MAX_PIECES { list.push(entry("deployable/box/box.wooden.large", v3(0.0, i.to_f32() * 0.01, 0.0), 0.0, "")) }
+    for i in 0u64..10 { list.push(entry("building core/floor/floor", v3(3.0 * i.to_f32(), 0.0, 0.0), 0.0, ",\"grade\":1")) }
+    let .Some(k) = read_copied("{\"entities\":[${std.text.join(list, ",")}]}", r) else {
+        assert false
+        return
+    }
+    assert k.ps.len() == MAX_PIECES
+    assert k.left_out == 10
+    assert k.ps[MAX_PIECES - 1].is_block()
+}

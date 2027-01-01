@@ -278,7 +278,7 @@ fn Game.place(mut g: Game) needs { Host } {
 }
 
 /// Which leaf of a door something at `p` sits on.
-fn leaf_at(moves: u32, p: V3) -> u32 {
+pub fn leaf_at(moves: u32, p: V3) -> u32 {
     match moves { 0 | 3 => 0, 2 | 8 => if p.z > 0.0 { 1 } else { 2 }, 5 => if p.x > 0.0 { 1 } else { 2 }, _ => 1 }
 }
 
@@ -799,6 +799,32 @@ fn count_text(n: u64) -> str { if n == 1 { "1 piece" } else { "$n pieces" } }
 
 fn num_in(s: str, or: f32, lo: f32, hi: f32) -> f32 { clampf((std.num.parse_f64(s) ?? or.to_f64()).to_f32(), lo, hi) }
 
+const NOT_A_BASE: str = "That file isn't a Base Yard save or a CopyPaste base. Your base hasn't changed."
+
+/// A base from a building server. It could land on top of whoever is in the yard, so they start in front of it.
+fn Game.load_copied(mut g: Game, val: str) {
+    let .Some(c) = read_copied(val, g.rules) else {
+        g.news = NOT_A_BASE
+        return
+    }
+    if c.ps.len() > MAX_PIECES {
+        g.news = "That base has ${c.ps.len()} pieces and the yard holds $MAX_PIECES. Your base hasn't changed."
+        return
+    }
+    g.world.load(c.ps, g.rules)
+    g.falling.clear()
+    let front: f32 = 0.0
+    for p in c.ps { front = fmin(front, p.p.z) }
+    let z = fmax(front - 8.0, 1.0 - YARD_R)
+    g.me.p = v3(0.0, land(0.0, z), z)
+    g.me.v = v3(0.0, 0.0, 0.0)
+    g.me.yaw = 0.0
+    g.me.pitch = 0.0
+    g.changed()
+    g.news = "Base loaded: ${count_text(c.ps.len())}"
+    if c.left_out > 0 { g.news.push(". Left out ${c.left_out} the yard doesn't have or has no room for") }
+}
+
 /// Something saved on an earlier visit.
 pub fn Game.load(mut g: Game, key: str, val: str) needs { Host } {
     if key == "base2" || key == "base3" { if decode_base(val, g.rules) is .Some(ps) {
@@ -807,8 +833,12 @@ pub fn Game.load(mut g: Game, key: str, val: str) needs { Host } {
     } }
     if key == "file" {
         g.sure = 0
+        if looks_copied(val) {
+            g.load_copied(val)
+            return
+        }
         let .Some(ps) = read_base_file(val, g.rules) else {
-            g.news = "That file isn't a Base Yard save. Your base hasn't changed."
+            g.news = NOT_A_BASE
             return
         }
         g.world.load(ps, g.rules)

@@ -1,0 +1,360 @@
+/// What the game calls each piece once it is standing, which is how files from building servers name them.
+namespace yard
+
+/// Blocks, in the order of the rules.
+pub fn block_prefabs() -> str {
+    """
+    foundation
+    foundation.triangle
+    foundation.steps
+    ramp
+    floor
+    floor.triangle
+    floor.frame
+    floor.triangle.frame
+    wall
+    wall.doorway
+    wall.window
+    wall.frame
+    wall.half
+    wall.low
+    block.stair.ushape
+    block.stair.lshape
+    block.stair.spiral
+    block.stair.spiral.triangle
+    roof.triangle
+    roof
+    block.stair.ushape.mirrored
+    block.stair.lshape.mirrored
+    """
+}
+
+/// Deployables that go by another name than their item: name | item.
+pub fn item_prefabs() -> str {
+    """
+    cupboard.tool.deployed cupboard.tool
+    woodbox_deployed box.wooden
+    bed_deployed bed
+    sleepingbag_leather_deployed sleepingbag
+    locker.deployed locker
+    workbench1.deployed workbench1
+    workbench2.deployed workbench2
+    workbench3.deployed workbench3
+    autoturret_deployed autoturret
+    wall.external.high.wood wall.external.high
+    door.hinged.industrial.d factorydoor
+    industrial.garage.door.deployable industrial.garagedoor
+    doorcloser door.closer
+    lunar_near_year_2025_wall_divider_a wall.frame.lunar2025_a
+    lunar_near_year_2025_wall_divider_b wall.frame.lunar2025_b
+    lunar_near_year_2025_wall_divider_c wall.frame.lunar2025_c
+    animalfence.deployed wall.animal.fence
+    animalfencegate.deployed wall.animal.fence.gate
+    graveyardfence wall.graveyard.fence
+    legacy.shelter.wood.deployed legacy.shelter.wood
+    cupboard.tool.retro.deployed cupboard.tool.retro
+    cupboard.tool.shockbyte.deployed cupboard.tool.shockbyte
+    pilot_hazmat_woodbox_deployed pilot.hazmat.box.wooden
+    unused_storage_barrel_a storage_barrel_a
+    industrial_storage_vertical industrial.storage.vertical
+    industrial_storage_horizontal industrial.storage.horizontal
+    krieg_storage_vertical krieg.storage.vertical
+    krieg_storage_horizontal krieg.storage.horizontal
+    abyss_barrel_vertical abyss.barrel.vertical
+    abyss_barrel_horizontal abyss.barrel.horizontal
+    bamboo_barrel bamboo.barrel
+    wicker_barrel wicker.barrel
+    salvaged_bamboo_shelves salvaged.bamboo.shelves
+    salvaged_industrial_shelves.deployed salvaged.industrial.shelves
+    halfheight_salvaged_bamboo_shelves half.bamboo.shelves
+    halfheight_salvaged_industrial_shelves.deployed halfheight.industrial.shelves
+    wall_single_shallow_shelf single.shallow.wall.shelves
+    wall_shallow_industrial_shelves.deployed wall.shallow.industrial.shelves
+    coffinstorage coffin.storage
+    fridge.deployed fridge
+    minifridge.deployed minifridge
+    gamesroom.minifridge.deployed gamesroom.minifridge
+    dropbox.deployed dropbox
+    mailbox.deployed mailbox
+    vendingmachine.deployed vending.machine
+    small_stash_deployed stash.small
+    weaponrack_horizontal.deployed gunrack.horizontal
+    weaponrack_tall.deployed gunrack_tall.horizontal
+    weaponrack_wide.deployed gunrack_wide.horizontal
+    weaponrack_single1.deployed gunrack.single.1.horizontal
+    weaponrack_single2.deployed gunrack.single.2.horizontal
+    weaponrack_single3.deployed gunrack.single.3.horizontal
+    weaponrack_stand.deployed gunrack_stand
+    torchholder.deployed torchholder
+    storagemonitor.deployed storage.monitor
+    hopper.deployed hopper
+    io.table.deployed iotable
+    legacy_furnace legacyfurnace
+    refinery_small_deployed small.oil.refinery
+    bbq.deployed bbq
+    hobobarrel.deployed hobobarrel
+    fireplace.deployed fireplace.stone
+    cursedcauldron.deployed cursedcauldron
+    mixingtable.deployed mixingtable
+    researchtable_deployed research.table
+    repairbench_deployed box.repair.bench
+    cookingworkbench.deployed cookingworkbench
+    frankensteintable.deployed frankensteintable
+    electrical.modularcarlift.deployed modularcarlift
+    waterpurifier.deployed water.purifier
+    industrial_autoturret_deployed industrial.autoturret
+    guntrap.deployed guntrap
+    gamesroom.shotgun.trap.deployed gamesroom.shotgun.trap
+    flameturret.deployed flameturret
+    sam_site_turret_deployed samsite
+    beartrap trap.bear
+    landmine trap.landmine
+    teslacoil.deployed electric.teslacoil
+    barricade.sandbags.half barricade.sandbags
+    barricade.cover.wood_double barricade.wood.cover
+    tincan.alarm.deployed tincan.alarm
+    smartalarm smart.alarm
+    cctv_deployed cctv.camera
+    ptz_cctv_deployed ptz.cctv.camera
+    searchlight.deployed searchlight
+    reactivetarget_deployed target.reactive
+    paintable_reactive_target.deployed paintabletarget.reactive
+    splitter electric.splitter
+    electrical.branch.deployed electrical.branch
+    electrical.combiner.deployed electrical.combiner
+    electrical.memorycell.deployed electrical.memorycell
+    electrical.blocker.deployed electric.blocker
+    electrical.random.switch.deployed electric.random.switch
+    andswitch.entity electric.andswitch
+    orswitch.entity electric.orswitch
+    xorswitch.entity electric.xorswitch
+    timer electric.timer
+    counter electric.counter
+    switch electric.switch
+    smartswitch smart.switch
+    button electric.button
+    pressurepad.deployed electric.pressurepad
+    hbhfsensor.deployed electric.hbhfsensor
+    laserdetector electric.laserdetector
+    electric.seismicsensor.deployed electric.seismicsensor
+    smallrechargablebattery.deployed electric.battery.rechargable.small
+    medium.rechargable.battery.deployed electric.battery.rechargable.medium
+    large.rechargable.battery.deployed electric.battery.rechargable.large
+    solarpanel.large.deployed electric.solarpanel.large
+    electric.windmill.small generator.wind.scrap
+    small_fuel_generator.deployed electric.fuelgenerator.small
+    generator.small electric.generator.small
+    biofuel_generator.deployed generator.biofuel
+    electric.waterwheel generator.water
+    rfbroadcaster electric.rf.broadcaster
+    rfreceiver electric.rf.receiver
+    audioalarm electric.audioalarm
+    electric.sirenlight.deployed electric.sirenlight
+    doorcontroller.deployed electric.doorcontroller
+    igniter.deployed electric.igniter
+    electrical.heater electric.heater
+    electric.sprinkler.deployed electric.sprinkler
+    electricfurnace.deployed electric.furnace
+    industrial_electric_furnace.deployed industrial.electric.furnace
+    electric.digitalclock.deployed electric.digitalclock
+    electric.wallcabinet.deployed electric.wallcabinet
+    cabletunnel electric.cabletunnel
+    computerstation.deployed computerstation
+    telephone.deployed telephone
+    command.block.deployed command.block
+    industrialconveyor.deployed industrial.conveyor
+    industrialsplitter.deployed industrial.splitter
+    industrialcombiner.deployed industrial.combiner
+    industrialcrafter.deployed industrial.crafter
+    storageadaptor.deployed storageadaptor
+    water_catcher_small water.catcher.small
+    water_catcher_large water.catcher.large
+    waterbarrel water.barrel
+    poweredwaterpurifier.deployed powered.water.purifier
+    fluid.combiner.deployed fluid.combiner
+    fluidsplitter fluid.splitter
+    fluidswitch fluid.switch
+    ceilinglight.deployed ceilinglight
+    lantern.deployed lantern
+    tunalight.deployed tunalight
+    tunalight.skull.deployed tunalight.skull
+    electric.tablelamp.deployed electric.tablelight
+    simplelight electric.simplelight
+    electric.flasherlight.deployed electric.flasherlight
+    electric.fluorescentlight.deployed electric.fluorescentlight
+    electric.fluorescentlight.ceiling.deployed electric.fluorescentlight.ceiling
+    electric.chandelier.deployed electric.chandelier
+    electric.spotlight.deployed electric.spotlight
+    electric.spotlight.tripod.deployed electric.spotlight.tripod
+    industrial.wall.lamp.deployed industrial.wall.light
+    industrial.wall.lamp.blue.deployed industrial.wall.light.blue
+    industrial.wall.lamp.green.deployed industrial.wall.light.green
+    industrial.wall.lamp.red.deployed industrial.wall.light.red
+    soundlight.deployed soundlight
+    laserlight.deployed laserlight
+    electric.bulbstringlights.deployed electric.bulbstringlights
+    electric.fairylights.deployed electric.fairylights
+    xmas.advanced.lights.deployed xmas.lightstring.advanced
+    halloween.stringlights.deployed halloween.string.lights
+    xmas.lightstring.deployed xmas.lightstring
+    chineselantern.deployed chineselantern
+    chineselantern_white.deployed chineselanternwhite
+    largecandleset largecandles
+    smallcandleset smallcandles
+    discoball.deployed discoball
+    discofloor.deployed discofloor
+    discofloor.largetiles.deployed discofloor.largetiles
+    table.deployed table
+    chair.deployed chair
+    sofa.deployed sofa
+    sofa.pattern.deployed sofa.pattern
+    twitch_rivals_sofa.deployed twitchrivals2025sofa
+    rug.deployed rug
+    rug.bear.deployed rug.bear
+    rockingchair.deployed rockingchair
+    rockingchair.rockingchair2.deployed rockingchair.rockingchair2
+    rockingchair.rockingchair3.deployed rockingchair.rockingchair3
+    bar.games.bar.stool.wood.deployed bar.stool.wood
+    bar.games.bar.stool.metal.deployed bar.stool.metal
+    beanbag.seat.fabric.deployed beanbagseatfabric
+    beanbag.seat.leather.deployed beanbagseatleather
+    chair.ejectorseat chair.ejector.seat
+    secretlabchair.deployed secretlabchair
+    tattoochair.deployed tattoochair
+    twitchrivals2023_desk twitchrivals2023desk
+    clantable.deployed clantable
+    piano.deployed piano
+    drumkit.deployed drumkit
+    xylophone.deployed xylophone
+    microphonestand.deployed microphonestand
+    mannequin_deployed mannequin
+    easel.deployed easel
+    chippyarcademachine arcade.machine.chippy
+    jukebox.deployed jukebox
+    pooltable.deployed pooltable
+    dartboard.deployed dartboard
+    boombox.deployed boombox
+    connectedspeaker.deployed connected.speaker
+    spinner.wheel.deployed spinner.wheel
+    abovegroundpool.deployed abovegroundpool
+    paddlingpool.deployed paddlingpool
+    beachchair.deployed beachchair
+    beachtable.deployed beachtable
+    beachtowel.deployed beachtowel
+    beachparasol.deployed beachparasol
+    sign.small.wood sign.wooden.small
+    sign.medium.wood sign.wooden.medium
+    sign.large.wood sign.wooden.large
+    sign.huge.wood sign.wooden.huge
+    lightupframe.large lightup.large
+    lightupframe.xl lightup.xl
+    lightupframe.xxl lightup.xxl
+    neonsigntr.deployed neonsigntr
+    wantedposter.deployed wantedposter
+    planter.large.deployed planter.large
+    planter.small.deployed planter.small
+    planter.triangle.deployed planter.triangle
+    railroadplanter.deployed rail.road.planter
+    triangle_railroad_planter.deployed triangle.rail.road.planter
+    bathtub.planter.deployed bathtub.planter
+    minecart.planter.deployed minecart.planter
+    plantpot.single.deployed plantpot.single
+    chickencoop.deployed chickencoop
+    beehive.deployed beehive
+    hitchtrough.deployed hitchtroughcombo
+    corn.entity seed.corn
+    wheat.entity seed.wheat
+    pumpkin.entity seed.pumpkin
+    hemp.entity seed.hemp
+    potato.entity seed.potato
+    black_berry.entity seed.black.berry
+    blue_berry.entity seed.blue.berry
+    green_berry.entity seed.green.berry
+    red_berry.entity seed.red.berry
+    white_berry.entity seed.white.berry
+    yellow_berry.entity seed.yellow.berry
+    rose.entity seed.rose
+    orchid.entity seed.orchid
+    sunflower.entity seed.sunflower
+    huntingtrophysmall.deployed huntingtrophysmall
+    huntingtrophylarge.deployed huntingtrophylarge
+    fishtrophy.deployed fishtrophy
+    skulltrophy.deployed skull.trophy
+    skulltrophy.table.deployed skull.trophy.table
+    skulltrophy.jar.deployed skull.trophy.jar
+    skulltrophy.jar2.deployed skull.trophy.jar2
+    skullspikes.deployed skullspikes
+    skullspikes.pumpkin.deployed skullspikes.pumpkin
+    skullspikes.candles.deployed skullspikes.candles
+    trophy.deployed trophy
+    trophy_2023.deployed trophy2023
+    discordtrophy_deployed discord.trophy
+    hazmat_youtooz.deployed hazmatyoutooz
+    heavyscientist_youtooz.deployed heavyscientistyoutooz
+    discordplushie_deployed discord.plushie
+    discordzombieplushie_deployed discord.zombie.plushie
+    hazmatplushy_deployed hazmat.plushy
+    heavyscientistplushie_deployed heavy.scientist.plushie
+    scientistplushie_deployed scientist.plushie
+    pookie_deployed pookie.bear
+    charityplushie_01_deployed charity.plushy.01
+    charityplushie_02_deployed charity.plushy.02
+    charityplushie_03_deployed charity.plushy.03
+    charityplushie_04_deployed charity.plushy.04
+    circle_balloon.deployed circleballoon2025
+    heart_balloon.deployed heartballoon2025
+    latex_balloon.deployed latexballoon2025
+    star_balloon.deployed starballoon2025
+    speechbubble_balloon.deployed speechbubbleballoon2025
+    latexclump_balloon.deployed latexclumpballoon2025
+    mixedclump_balloon.deployed mixedclumpballoon2025
+    pinata.deployed pinata
+    rustigeegg_a.deployed rustige_egg_a
+    rustigeegg_b.deployed rustige_egg_b
+    rustigeegg_c.deployed rustige_egg_c
+    rustigeegg_d.deployed rustige_egg_d
+    rustigeegg_e.deployed rustige_egg_e
+    rustigeegg_f.deployed rustige_egg_f
+    rustigeegg_g.deployed rustige_egg_g
+    rustigeegg_h.deployed rustige_egg_h
+    newyeargong.deployed newyeargong
+    skylantern.deployed skylantern
+    xmas_tree.deployed xmas.tree
+    snowman.deployed snowman
+    advendcalendar.deployed xmas.advent
+    doorgarland.deployed xmas.door.garland
+    double_doorgarland.deployed xmas.double.door.garland
+    windowgarland.deployed xmas.window.garland
+    christmas_door_wreath_deployed xmasdoorwreath
+    halloween.wreath.deployed halloweenwreath
+    easter_door_wreath_deployed easterdoorwreath
+    dragondoorknocker.deployed dragondoorknocker
+    skull_door_knocker.deployed skulldoorknocker
+    stocking_large_deployed stocking.large
+    stocking_small_deployed stocking.small
+    giantcandycane.deployed giantcandycanedecor
+    giantlollipops.deployed giantlollipops
+    gravestone.stone.deployed gravestone
+    gravestone.wood.deployed woodcross
+    scarecrow.deployed scarecrow
+    spiderweba spiderweb
+    sculpture.ice.deployed sculpture.ice
+    sculpture.rock.deployed sculpture.rock
+    confetticannon.deployed confetticannon
+    mortarblue firework.boomer.blue
+    mortarchampagne firework.boomer.champagne
+    mortargreen firework.boomer.green
+    mortarorange firework.boomer.orange
+    mortarpattern firework.boomer.pattern
+    mortarred firework.boomer.red
+    mortarviolet firework.boomer.violet
+    mortarwhite firework.boomer.white
+    romancandleblue firework.romancandle.blue
+    romancandlegreen firework.romancandle.green
+    romancandle firework.romancandle.red
+    romancandleviolet firework.romancandle.violet
+    volcanofirework firework.volcano
+    volcanofirework-red firework.volcano.red
+    volcanofirework-violet firework.volcano.violet
+    """
+}

@@ -281,7 +281,7 @@ pub fn menu_html(g: Game) -> str {
     let again = if g.touch { "Tap" } else { "Click" }
     o.push("<div class=\"files\">")
     if any { o.push("<button data-a=\"download\">Download base</button>") }
-    o.push("<button${if g.sure == 2 { " class=\"on\"" } else { "" }} data-a=\"upload\">${if g.sure == 2 { "This replaces your base. $again again to pick a file" } else { "Upload base" }}</button>")
+    o.push("<button${if g.sure == 2 { " class=\"on\"" } else { "" }} title=\"A Base Yard save, or a CopyPaste .json from a building server\" data-a=\"upload\">${if g.sure == 2 { "This replaces your base. $again again to pick a file" } else { "Upload base" }}</button>")
     if any { o.push("<button class=\"wipe\" data-a=\"wipe\">${if g.sure == 1 { "$again again to remove the whole base" } else { "Remove the whole base" }}</button>") }
     o.push("</div>")
     if g.news.len() > 0 { o.push("<p role=\"status\">${g.news}</p>") }

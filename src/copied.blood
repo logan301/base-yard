@@ -1,0 +1,220 @@
+/// Bases copied off a building server: the .json files the CopyPaste plugin saves on Oxide and Carbon servers.
+namespace yard
+
+pub struct Copied {
+    pub ps: Vec<Piece>
+    /// Things the yard has no piece for, or no room for.
+    pub left_out: u64
+}
+
+/// The game's names for the slots that locks and the like hang in, in order.
+const SLOTS: [str; 8] = ["lock", "firemod", "uppermodifier", "middlemodifier", "lowermodifier", "centerdecoration", "lowercenterdecoration", "storagemonitor"]
+/// Saves hold places up to 62 m from the middle of the yard.
+const FAR_OUT: f32 = 61.0
+
+/// Whether a file could be one of these rather than one of our own.
+pub fn looks_copied(text: str) -> bool {
+    for c in bytes(text) { if c > 32 { return c == 123 } }
+    false
+}
+
+/// Reads such a file. `.None` if it is broken or has nothing in it that the yard knows.
+pub fn read_copied(text: str, r: Rules) -> Option<Copied> {
+    let o = Copied { ps: [], left_out: 0 }
+    let n = Names.new(r)
+    let .Ok(_) = try o.read(text, r, n) else { return .None }
+    if o.ps.len() == 0 { return .None }
+    o.seat(r)
+    o.trim()
+    .Some(o)
+}
+
+// ── Names ──────────────────────────────────────────────────────────────
+
+struct Names { blocks: Vec<str>, items: Vec<str>, item_of: Vec<u32> }
+
+fn Names.new(r: Rules) -> Names {
+    let o = Names { blocks: [], items: [], item_of: [] }
+    for l in block_prefabs().split("\n") { if l.trim().len() > 0 { o.blocks.push(l.trim()) } }
+    for l in item_prefabs().split("\n") {
+        let w = l.trim().split(" ")
+        if w.len() != 2 { continue }
+        for i in 0..r.items.len() { if r.items[i].code == w[1] {
+            o.items.push(w[0].clone())
+            o.item_of.push(i.to_u32())
+        } }
+    }
+    for i in 0..r.items.len() {
+        o.items.push(r.items[i].code.clone())
+        o.item_of.push(i.to_u32())
+    }
+    o
+}
+
+/// "assets/prefabs/building core/wall/wall.prefab" is a "wall".
+fn short_name(path: str) -> str {
+    let parts = path.lower().split("/")
+    parts[parts.len() - 1].replace(".prefab", "")
+}
+
+// ── Reading ────────────────────────────────────────────────────────────
+
+/// Numbers come as text, and servers in some countries write them with a comma.
+fn number(c: std.json.Cursor) -> f32 fails { std.json.Bad } {
+    match c.kind()? {
+        .Number => c.as_f64()?.to_f32(),
+        .Str => (std.num.parse_f64(c.as_str()?.replace(",", ".")) ?? 0.0).to_f32(),
+        _ => 0.0
+    }
+}
+
+fn three(c: std.json.Cursor) -> V3 fails { std.json.Bad } {
+    v3(number(c.field("x")?)?, number(c.field("y")?)?, number(c.field("z")?)?)
+}
+
+fn Copied.read(mut o: Copied, text: str, r: Rules, n: Names) fails { std.json.Bad } {
+    let all = std.json.Cursor.new(bytes(text)).field("entities")?
+    while true {
+        let .Some(e) = all.next_elem()? else { break }
+        // One odd entry doesn't spoil the rest.
+        match try o.take(e, NOBODY, r, n) {
+            .Ok(known) => { if !known { o.left_out += 1 } }
+            .Err(_) => o.left_out += 1
+        }
+    }
+}
+
+/// Adds one thing and whatever is fixed to it. `host` is what it is fixed to itself. False if the yard has no such piece.
+fn Copied.take(mut o: Copied, e: std.json.Cursor, host: u64, r: Rules, n: Names) -> bool fails { std.json.Bad } {
+    let name = short_name(e.field("prefabname")?.as_str()?)
+    let p = three(e.field("pos")?)?
+    let t = three(e.field("rot")?)?
+    let at = o.ps.len()
+    for k in 0..n.blocks.len() {
+        if n.blocks[k] != name { continue }
+        let grade: f32 = 0.0
+        if e.opt_field("grade")? is .Some(g) { grade = number(g)? }
+        // Things that stand by themselves are turned in radians, things fixed to others in degrees.
+        o.ps.push(piece(k.to_u32(), clampf(grade, 0.0, G_TOP.to_f32()).to_u32(), p, t.y))
+    }
+    if o.ps.len() == at {
+        let item = n.find(name)
+        if item == BLOCK { return false }
+        if host == NOBODY { o.ps.push(thing(r, item, p, euler_q(t.mul(180.0 / PI)))) } else { o.hang(item, host, p, euler_q(t), r) }
+        if r.items[item.to_u64()].moves > 0 && e.opt_field("flags")? is .Some(f) && (f.opt_bool("Open")? ?? false) {
+            o.ps[at].open = true
+            o.ps[at].swing = 1.0
+        }
+    }
+    if e.opt_field("children")? is .Some(list) {
+        let kids = list
+        while true {
+            let .Some(kid) = kids.next_elem()? else { break }
+            // The gun in a turret and the like are no loss, so these aren't counted.
+            let _ = try o.take(kid, at, r, n)
+        }
+        return true
+    }
+    // Files from before 2023 keep locks under the name of their slot.
+    for s in SLOTS {
+        if e.opt_field(s)? is .Some(x) && x.kind()? == .Object && x.opt_str("prefabname")? is .Some(path) {
+            let item = n.find(short_name(path))
+            if item != BLOCK { o.hang(item, at, v3(0.0, 0.0, 0.0), STILL, r) }
+        }
+    }
+    true
+}
+
+fn Names.find(n: Names, name: str) -> u32 {
+    for i in 0..n.items.len() { if n.items[i] == name { return n.item_of[i] } }
+    BLOCK
+}
+
+/// Fixes an item to `host`, at `p` and `q` as seen from it, or in the slot it belongs in.
+fn Copied.hang(mut o: Copied, item: u32, host: u64, p: V3, q: Q4, r: Rules) {
+    let h = o.ps[host]
+    let x = thing(r, item, p, q)
+    let slot = r.info[x.kind.to_u64()].slot
+    if slot > 0 { for s in r.spots[h.kind.to_u64()] { if s.slot + 1 == slot {
+        x.p = s.p
+        x.q = s.q
+    } } }
+    if !h.is_block() { x.leaf = leaf_at(r.items[h.item.to_u64()].moves, x.p) }
+    x.p = x.p.by(h.q).add(h.p)
+    x.q = h.q.mul(x.q).norm()
+    x.host = (host + 1).to_u32()
+    x.kin = true
+    o.ps.push(x)
+}
+
+// ── Setting it down ────────────────────────────────────────────────────
+
+/// Moves the base to the middle of the yard, at the height it had over the ground.
+fn Copied.seat(mut o: Copied, r: Rules) {
+    let blocks = false
+    for p in o.ps { if p.is_block() { blocks = true } }
+    let lo = v3(1.0e9, 1.0e9, 1.0e9)
+    let hi = v3(-1.0e9, -1.0e9, -1.0e9)
+    for p in o.ps {
+        if blocks && !p.is_block() { continue }
+        lo = v3(fmin(lo.x, p.p.x), fmin(lo.y, p.p.y), fmin(lo.z, p.p.z))
+        hi = v3(fmax(hi.x, p.p.x), fmax(hi.y, p.p.y), fmax(hi.z, p.p.z))
+    }
+    let mid = v3((lo.x + hi.x) * 0.5, 0.0, (lo.z + hi.z) * 0.5)
+    for i in 0..o.ps.len() { o.ps[i].p = o.ps[i].p.sub(mid) }
+    // No foundation may be under the grass. High walls stand on the ground, so they tell how far up the base was.
+    let up: f32 = -1.0e9
+    let walls: Vec<f32> = []
+    for p in o.ps {
+        if is_found(p.kind) && p.is_block() {
+            for c in [v3(0.0, 0.0, 0.0), v3(1.5, 0.0, 1.5), v3(-1.5, 0.0, 1.5), v3(1.5, 0.0, -1.5), v3(-1.5, 0.0, -1.5)] {
+                let q = c.by(p.q).add(p.p)
+                up = fmax(up, land(q.x, q.z) + 0.1 - p.p.y)
+            }
+        }
+        if !p.is_block() && r.items[p.item.to_u64()].code.starts_with("wall.external") { walls.push(land(p.p.x, p.p.z) - p.p.y) }
+    }
+    if walls.len() > 0 {
+        walls.sort()
+        up = fmax(up, walls[walls.len() / 2])
+    }
+    if up < -1.0e8 { up = -lo.y }
+    for i in 0..o.ps.len() { o.ps[i].p.y += up }
+    // A cupboard has to know which building it is in.
+    for i in 0..o.ps.len() {
+        let c = o.ps[i]
+        if c.host > 0 || c.is_block() || !r.info[c.kind.to_u64()].cupboard { continue }
+        let near: f32 = 9.0
+        for k in 0..o.ps.len() {
+            let d = o.ps[k].p.sub(c.p)
+            if o.ps[k].is_block() && std.f32.abs(d.y) < 0.3 && d.dot(d) < near {
+                near = d.dot(d)
+                o.ps[i].host = (k + 1).to_u32()
+            }
+        }
+    }
+}
+
+/// Leaves out what the yard can't hold: first whatever is too far away, then furniture past the limit.
+fn Copied.trim(mut o: Copied) {
+    let room = MAX_PIECES
+    for p in o.ps { if p.is_block() && room > 0 { room -= 1 } }
+    let now = Vec.filled<u32>(o.ps.len(), 0)
+    let kept: Vec<Piece> = []
+    for i in 0..o.ps.len() {
+        let p = o.ps[i]
+        let fits = fmax(std.f32.abs(p.p.x), fmax(std.f32.abs(p.p.y), std.f32.abs(p.p.z))) < FAR_OUT
+        if !p.is_block() {
+            if p.kin && now[p.host.to_u64() - 1] == 0 || room == 0 { fits = false }
+            if fits { room -= 1 }
+        }
+        if !fits {
+            o.left_out += 1
+            continue
+        }
+        kept.push(p)
+        now[i] = kept.len().to_u32()
+    }
+    for i in 0..kept.len() { if kept[i].host > 0 { kept[i].host = now[kept[i].host.to_u64() - 1] } }
+    o.ps = kept
+}

@@ -75,8 +75,14 @@ pub fn World.clear(mut w: World) {
 
 pub fn World.find(w: World, id: u32) -> u64 {
     if id == 0 { return NOBODY }
-    for i in 0..w.ps.len() { if w.ps[i].id == id && !w.ps[i].dead { return i } }
-    NOBODY
+    // Numbers are given out in order and pieces never change places, so halve the search each time.
+    let lo: u64 = 0
+    let hi = w.ps.len()
+    while lo < hi {
+        let m = (lo + hi) / 2
+        if w.ps[m].id < id { lo = m + 1 } else { hi = m }
+    }
+    if lo < w.ps.len() && w.ps[lo].id == id && !w.ps[lo].dead { lo } else { NOBODY }
 }
 
 /// Which list of solid parts a piece has at the moment.

@@ -2,7 +2,7 @@
 
 Practice Rust base building in your browser: **https://logan301.github.io/base-yard/**
 
-Building plan, hammer, and 508 deployables. All 20 pieces from the wheel, five grades, unlimited resources. Your base is saved in your browser, and the menu can download it as a file and upload it again later. On a phone or tablet it has its own on-screen controls.
+Building plan, hammer, and 508 deployables. All 20 pieces from the wheel, five grades, unlimited resources. Your base is saved in your browser, and the menu can download it as a file and upload it again later. **Upload base** also takes the `.json` files that the CopyPaste plugin makes on building servers, up to 6,000 pieces. On a phone or tablet it has its own on-screen controls.
 
 - **Tab** opens the inventory. Click an item, drag it to the belt, or hover it and press 3 to 6.
 - **E** opens doors, hatches and gates. Hold it to pick something up (most things need the hammer out, as in the game).

@@ -105,7 +105,7 @@
   picker.addEventListener('change', async () => {
     const f = picker.files[0];
     // Far bigger than any base: don't bother reading it, just let it be turned down.
-    if (f) call('by_load', game, 'file', f.size > 2e5 ? '?' : await f.text().catch(() => '?'));
+    if (f) call('by_load', game, 'file', f.size > 6e7 ? '?' : await f.text().catch(() => '?'));
   });
   const pics = document.head.appendChild(document.createElement('style'));
   const big = document.createElement('canvas'); big.width = big.height = PIC;
