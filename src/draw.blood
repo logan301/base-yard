@@ -4,7 +4,7 @@ namespace yard
 const SLOT_GHOST: u32 = 140
 const SLOT_ICON: u32 = 141
 /// Deployables' meshes start here, three to an item: the still part and two that move.
-const ITEM_MESH: u32 = 200
+const ITEM_MESH: u32 = 300
 const SHADOW_HALF: f32 = 24.0
 
 pub struct Eye { pub at: V3, pub r: V3, pub t: V3, pub f: V3, pub fov: f32 }
@@ -102,7 +102,9 @@ fn Batch.put(mut b: Batch, id: u32, p: V3, roll: f32, q: Q4, fade: f32, guide: f
 
 fn Game.show_piece(mut g: Game, mut b: Batch, x: Piece, at: Swing, fade: f32, seed: f32) needs { Host } {
     if x.is_block() {
-        b.put(solid_at(x.form, x.grade).to_u32(), at.p, 0.0, at.q, fade, 0.0, seed)
+        let own = body_of(x)
+        b.put(own.to_u32(), at.p, 0.0, at.q, fade, 0.0, seed)
+        if x.more != 0 { for id in bodies_of(x) { if id != own { b.put(id.to_u32(), at.p, 0.0, at.q, fade, 0.0, seed) } } }
         return
     }
     g.made(x.item)

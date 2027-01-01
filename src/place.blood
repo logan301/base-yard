@@ -191,7 +191,7 @@ fn World.tug(w: World, r: Rules, c: Mod, h: Hand, mut o: Aim) {
         let ups = r.pulls[p.kind.to_u64()]
         if ups.len() == 0 { continue }
         let gap = p.p.sub(from)
-        let reach = r.size[body_of(p)] + outer * 2.0
+        let reach = p.far_out(r) + outer * 2.0
         if gap.dot(gap) > reach * reach { continue }
         for u in ups {
             if u.group != c.a[0].to_u32() { continue }
@@ -301,17 +301,18 @@ pub fn World.crowded(w: World, r: Rules, kind: u32, who: u64, p: V3, q: Q4, m: u
         for i in 0..w.ps.len() {
             let o = w.ps[i]
             if i == skip || o.dead || r.lists[v.list][o.who()] != v.only { continue }
-            let b = body_of(o)
             let gap = o.p.sub(mine.mid)
-            let reach = r.size[b] + mine.r
+            let reach = o.far_out(r) + mine.r
             if gap.dot(gap) > reach * reach { continue }
             let back = o.q.back()
             let there = mine.moved(zero.sub(o.p).by(back), back)
-            for c in r.cols[b] {
-                if c.layer & layers == 0 || (v.ignore != 0 && c.flags & v.ignore == v.ignore) || (c.flags & 32 != 0 && !block) { continue }
-                if there.overlaps(c.hull) {
-                    by = i
-                    return E_SPACE
+            for b in bodies_of(o) {
+                for c in r.cols[b] {
+                    if c.layer & layers == 0 || (v.ignore != 0 && c.flags & v.ignore == v.ignore) || (c.flags & 32 != 0 && !block) { continue }
+                    if there.overlaps(c.hull) {
+                        by = i
+                        return E_SPACE
+                    }
                 }
             }
         }

@@ -32,12 +32,14 @@ pub struct Piece {
     pub leaf: u32
     pub waiting: bool
     pub dead: bool
+    /// What a roof has grown to join its neighbours: bit 0 is shape `F_JOIN`.
+    pub more: u32
 }
 
 pub fn piece(kind: u32, grade: u32, p: V3, yaw: f32) -> Piece {
     Piece {
         kind: kind, item: BLOCK, grade: grade, p: p, q: yaw_q(yaw), stab: 0.0, far: UNKNOWN, strikes: 0, moved: 0.0, form: kind
-        open: false, swing: 0.0, id: 0, host: 0, kin: false, leaf: 0, waiting: false, dead: false
+        open: false, swing: 0.0, id: 0, host: 0, kin: false, leaf: 0, waiting: false, dead: false, more: 0
     }
 }
 
@@ -90,6 +92,22 @@ pub fn body_of(p: Piece) -> u64 {
     if p.is_block() { return solid_at(p.form, p.grade) }
     (SHAPES * GRADES + p.item * 2 + (if p.open { 1 } else { 0 })).to_u64()
 }
+
+/// All of them: its own, then those of what joins it to its neighbours.
+pub fn bodies_of(p: Piece) -> Vec<u64> {
+    let o: Vec<u64> = [body_of(p)]
+    let m = p.more
+    let s = F_JOIN
+    while m != 0 {
+        if m & 1 == 1 { o.push(solid_at(s, p.grade)) }
+        m = m >> 1
+        s += 1
+    }
+    o
+}
+
+/// How far its solid parts reach from its origin.
+pub fn Piece.far_out(p: Piece, r: Rules) -> f32 { if p.more != 0 { 5.8 } else { r.size[body_of(p)] } }
 
 /// Where a piece is drawn: something fixed to a door follows it round.
 pub fn World.pose(w: World, r: Rules, i: u64) -> Swing {
@@ -178,6 +196,10 @@ fn World.unjoin(mut w: World, i: u64, r: Rules) {
 fn World.reform(mut w: World, i: u64, r: Rules) {
     let p = w.ps[i]
     if !p.is_block() { return }
+    if is_roof(p.kind) {
+        w.reform_roof(i)
+        return
+    }
     let form = p.kind
     if p.kind == K_RAMP {
         // Its upper block joint: the ramp is standing on something flat.
@@ -197,6 +219,103 @@ fn World.reform(mut w: World, i: u64, r: Rules) {
         }
     }
     w.ps[i].form = form
+}
+
+fn is_roof(k: u32) -> bool { k == K_ROOF || k == K_TRIROOF }
+
+/// A roof's six corner joints, numbered as in the game: 3 and 4 are its foot, right and left, 5 and 6 its top.
+fn corner(k: u32, n: u32) -> u32 { n + (if k == K_ROOF { 5 } else { 2 }) }
+
+/// Whether another roof has its corner `b` at this one's corner `a`.
+fn World.corners(w: World, i: u64, a: u32, b: u32) -> bool {
+    for l in w.links[i] {
+        let k = w.ps[l.other].kind
+        if l.sock == corner(w.ps[i].kind, a) && is_roof(k) && l.osock == corner(k, b) { return true }
+    }
+    false
+}
+
+/// The roofs round one end of a roof's foot, by how far they are turned from it: bit 6 is straight on, and each
+/// bit up or down is 30 degrees further round an outside or an inside corner. Only roofs of one grade join up.
+struct Round { any: bool, squares: u32, tris: u32 }
+
+fn World.round(w: World, i: u64, left: bool) -> Round {
+    let p = w.ps[i]
+    let o = Round { any: false, squares: 0, tris: 0 }
+    for l in w.links[i] {
+        let q = w.ps[l.other]
+        if l.sock != corner(p.kind, if left { 4 } else { 3 }) || !is_roof(q.kind) || l.osock != corner(q.kind, if left { 3 } else { 4 }) { continue }
+        o.any = true
+        if q.grade != p.grade { continue }
+        let turn = (q.q.yaw() - p.q.yaw()) * (if left { 6.0 } else { -6.0 }) / PI + 18.0
+        // In twelfths of a circle, 0 to 12, with straight on in the middle.
+        while turn >= 12.0 { turn -= 12.0 }
+        let n = (turn + 0.5).to_u32()
+        if std.f32.abs(turn - n.to_f32()) > 0.333 { continue }
+        let bit = 1u32 << n
+        if q.kind == K_ROOF { o.squares = o.squares | bit } else { o.tris = o.tris | bit }
+    }
+    o
+}
+
+/// Cuts a roof along the hip where another shares its square, fills inside corners, and gives it overhangs and
+/// ridge caps wherever no other roof carries on.
+fn World.reform_roof(mut w: World, i: u64) {
+    let sq = w.ps[i].kind == K_ROOF
+    let l = w.round(i, true)
+    let r = w.round(i, false)
+    let bare = !(w.corners(i, 5, 3) && w.corners(i, 6, 4))
+    let foot = !(w.corners(i, 3, 5) && w.corners(i, 4, 6))
+    let on: Vec<u32> = []
+    let fill: Vec<u32> = []
+    let form = w.ps[i].kind
+    if !l.any { on.push(if sq { R_LEFT } else { T_LEFT }) }
+    if !r.any { on.push(if sq { R_RIGHT } else { T_RIGHT }) }
+    if foot { on.push(if sq { R_FOOT } else { T_FOOT }) }
+    // Bits 9 and 3 to 5 and 2: 90 degrees out, and 90, 60, 30 and 120 in.
+    if sq {
+        // Something standing on its top edge keeps a roof whole.
+        let whole = w.used(i, 1)
+        let hl = !whole && (l.squares | l.tris) == 1 << 9
+        let hr = !whole && (r.squares | r.tris) == 1 << 9
+        if hl { form = F_HIPL } else if hr { form = F_HIPR }
+        if hl && hr { on.push(F_HIPR) }
+        if bare && !hl && !hr { on.push(R_TOP) }
+        if bare && !l.any { on.push(R_TOPL) }
+        if bare && !r.any { on.push(R_TOPR) }
+        if !hr {
+            if l.squares & (1 << 3) != 0 || l.tris & (1 << 4) != 0 { fill.push(R_VALL) }
+            if l.squares & (1 << 4 | 1 << 2) != 0 { fill.push(R_INL) }
+        }
+        if !hl {
+            if r.squares & (1 << 3) != 0 || r.tris & (1 << 4) != 0 { fill.push(R_VALR) }
+            if r.squares & (1 << 2) != 0 { fill.push(R_INR) }
+        }
+    } else {
+        if bare { on.push(T_TOP) }
+        if l.tris & (1 << 5) != 0 || l.squares & (1 << 4) != 0 { fill.push(T_VALL) }
+        if l.squares & (1 << 5) != 0 || l.tris & (1 << 4 | 1 << 2) != 0 { fill.push(T_INL) }
+        if r.tris & (1 << 5) != 0 || r.squares & (1 << 4) != 0 { fill.push(T_VALR) }
+        if r.squares & (1 << 5) != 0 || r.tris & (1 << 6 | 1 << 4 | 1 << 2) != 0 { fill.push(T_INR) }
+        if r.tris & (1 << 2) != 0 { fill.push(T_INFAR) }
+    }
+    for f in fill {
+        on.push(f)
+        if bare { on.push(f + (if sq { 4 } else { 5 })) }
+    }
+    let more: u32 = 0
+    for s in on { more = more | 1 << (s - F_JOIN) }
+    w.ps[i].form = form
+    w.ps[i].more = more
+}
+
+/// Upgrades a piece. Roofs beside it may now join it, or no longer.
+pub fn World.regrade(mut w: World, i: u64, grade: u32, r: Rules) {
+    w.ps[i].grade = grade
+    w.reform(i, r)
+    let near: Vec<u64> = []
+    for l in w.links[i] { near.push(l.other) }
+    for j in near { w.reform(j, r) }
 }
 
 // ── Stability ────────────────────────────────────────────────────────────
@@ -329,7 +448,7 @@ fn World.drop_piece(mut w: World, i: u64, r: Rules, falls: bool) {
     w.houses.clear()
     if falls { w.fell.push(p) }
     w.unjoin(i, r)
-    let reach = r.size[body_of(p)] + 1.0
+    let reach = p.far_out(r) + 1.0
     for j in 0..w.ps.len() {
         let o = w.ps[j]
         if o.dead { continue }
@@ -339,7 +458,7 @@ fn World.drop_piece(mut w: World, i: u64, r: Rules, falls: bool) {
         }
         if r.info[o.kind.to_u64()].stab > 0 { continue }
         let d = o.p.sub(p.p)
-        let near = reach + r.size[body_of(o)]
+        let near = reach + o.far_out(r)
         if d.dot(d) < near * near { w.check(j) }
     }
 }
@@ -460,19 +579,21 @@ pub fn World.ray(w: World, r: Rules, o: V3, d: V3, far: f32, mask: u32) -> Hit {
     let best = Hit { ok: false, t: far, idx: 0, n: v3(0.0, 1.0, 0.0) }
     for i in 0..w.ps.len() {
         let p = w.ps[i]
-        let b = body_of(p)
+        let wide = p.far_out(r)
         let gap = p.p.sub(o)
         let along = clampf(gap.dot(d), 0.0, best.t)
         let off = gap.sub(d.mul(along))
-        if p.dead || off.dot(off) > r.size[b] * r.size[b] { continue }
+        if p.dead || off.dot(off) > wide * wide { continue }
         let back = p.q.back()
         let lo = o.sub(p.p).by(back)
         let ld = d.by(back)
-        for c in r.cols[b] {
-            if c.layer & mask == 0 { continue }
-            let n = v3(0.0, 1.0, 0.0)
-            let t = c.hull.ray(lo, ld, mut n)
-            if t < best.t { best = Hit { ok: true, t: t, idx: i, n: n.by(p.q) } }
+        for b in bodies_of(p) {
+            for c in r.cols[b] {
+                if c.layer & mask == 0 { continue }
+                let n = v3(0.0, 1.0, 0.0)
+                let t = c.hull.ray(lo, ld, mut n)
+                if t < best.t { best = Hit { ok: true, t: t, idx: i, n: n.by(p.q) } }
+            }
         }
     }
     best
@@ -516,20 +637,21 @@ pub fn World.touching(w: World, r: Rules, h: Hull, mask: u32, skip: u64, blocks:
     for i in 0..w.ps.len() {
         let p = w.ps[i]
         if i == skip || p.dead || (blocks && !p.is_block()) { continue }
-        let b = body_of(p)
         let gap = p.p.sub(h.mid)
-        let reach = r.size[b] + h.r
+        let reach = p.far_out(r) + h.r
         if gap.dot(gap) > reach * reach { continue }
         let there = false
         let local = h.moved(zero, STILL)
-        for c in r.cols[b] {
-            if c.layer & mask == 0 { continue }
-            if !there {
-                let back = p.q.back()
-                local = h.moved(zero.sub(p.p).by(back), back)
-                there = true
+        for b in bodies_of(p) {
+            for c in r.cols[b] {
+                if c.layer & mask == 0 { continue }
+                if !there {
+                    let back = p.q.back()
+                    local = h.moved(zero.sub(p.p).by(back), back)
+                    there = true
+                }
+                if local.overlaps(c.hull) { return i }
             }
-            if local.overlaps(c.hull) { return i }
         }
     }
     NOBODY

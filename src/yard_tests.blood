@@ -344,7 +344,8 @@ test "every mesh and sound is there" {
         let m = piece_mesh(s, g)
         assert m.len() > 0
         assert m.len() % 27 == 0
-        assert solid_parts(s, g).len() > 0
+        // Ridge caps, and the foot of a twig roof, are only for show.
+        assert solid_parts(s, g).len() > 0 || s >= R_FOOT
     } }
     assert rows(hit_rows()).len() > 100
 }
@@ -792,4 +793,180 @@ test "the rifle, its sight and the dummy have their shapes" {
         assert m.len() % 27 == 0
         for x in m { assert std.f32.is_finite(x) }
     }
+}
+
+// ── Roofs meeting ──────────────────────────────────────────────────────
+
+fn deg_piece(kind: u32, x: f32, y: f32, z: f32, deg: f32) -> Piece { piece(kind, G_STONE, v3(x, y, z), rad(deg)) }
+
+/// A stone roof over the square at (x, z), facing `deg`, on its own wall and foundation.
+fn housed(mut w: World, r: Rules, x: f32, z: f32, deg: f32) -> u64 {
+    let any = false
+    for p in w.ps { if p.kind == K_FOUND && near(p.p.x, x) && near(p.p.z, z) { any = true } }
+    if !any { let _ = w.add(deg_piece(K_FOUND, x, 0.5, z, 0.0), r) }
+    let d = heading(rad(deg)).mul(1.5)
+    let _ = w.add(deg_piece(K_WALL, x + d.x, 0.5, z + d.z, deg - 90.0), r)
+    w.add(deg_piece(K_ROOF, x, 3.5, z, deg), r)
+}
+
+/// The same over a triangle whose outer side's middle is at (x, z).
+fn housed3(mut w: World, r: Rules, x: f32, z: f32, deg: f32) -> u64 {
+    let d = heading(rad(deg))
+    let _ = w.add(deg_piece(K_TRIFOUND, x, 0.5, z, deg + 180.0), r)
+    let _ = w.add(deg_piece(K_WALL, x, 0.5, z, deg - 90.0), r)
+    w.add(deg_piece(K_TRIROOF, x - d.x * 0.866, 3.5, z - d.z * 0.866, deg), r)
+}
+
+fn World.has(w: World, i: u64, shape: u32) -> bool { (w.ps[i].more >> (shape - F_JOIN)) & 1 == 1 }
+
+/// How high the roofs are above the wall tops at a point, seen from the sky. -1 for a hole.
+fn top_at(w: World, r: Rules, x: f32, z: f32) -> f32 {
+    let h = w.ray(r, v3(x, 20.0, z), v3(0.0, -1.0, 0.0), 16.4, L_BUILD)
+    if h.ok { 20.0 - h.t - 3.5 } else { -1.0 }
+}
+
+test "a roof on its own has overhangs and a ridge cap" {
+    let r = blocks()
+    let w = World.new()
+    let a = housed(mut w, r, 0.0, 0.0, 0.0)
+    assert w.settle(r) == 0
+    assert w.ps[a].form == K_ROOF
+    for s in [R_LEFT, R_RIGHT, R_FOOT, R_TOP, R_TOPL, R_TOPR] { assert w.has(a, s) }
+    assert near(top_at(w, r, 1.8, 0.0), 1.75)
+    assert near(top_at(w, r, 0.0, 1.6), 0.15)
+}
+
+test "roofs side by side run on into each other" {
+    let r = blocks()
+    let w = World.new()
+    let a = housed(mut w, r, 0.0, 0.0, 0.0)
+    let b = housed(mut w, r, 3.0, 0.0, 0.0)
+    assert w.settle(r) == 0
+    assert !w.has(a, R_LEFT) && w.has(a, R_RIGHT)
+    assert w.has(b, R_LEFT) && !w.has(b, R_RIGHT)
+    w.remove(b, r)
+    assert w.has(a, R_LEFT)
+}
+
+test "a roof further up the slope takes over its ridge" {
+    let r = blocks()
+    let w = World.new()
+    let a = housed(mut w, r, 0.0, 0.0, 0.0)
+    let b = w.add(deg_piece(K_ROOF, 0.0, 6.5, -3.0, 0.0), r)
+    assert w.settle(r) == 0
+    assert !w.has(a, R_TOP) && w.has(a, R_FOOT)
+    assert w.has(b, R_TOP) && !w.has(b, R_FOOT)
+}
+
+test "two roofs over one square meet in a hip" {
+    let r = blocks()
+    for turn in [0.0f32, 90.0, 180.0, 270.0] {
+        let w = World.new()
+        let a = housed(mut w, r, 0.0, 0.0, turn)
+        let b = housed(mut w, r, 0.0, 0.0, turn + 90.0)
+        assert w.settle(r) == 0
+        assert w.ps[a].form == F_HIPL
+        assert w.ps[b].form == F_HIPR
+        for i in 0u32..8 { for j in 0u32..8 {
+            // The lower of the two slopes, everywhere.
+            let p = v3(-1.3 + i.to_f32() * 0.37, 0.0, -1.32 + j.to_f32() * 0.37)
+            let q = p.turn(rad(turn))
+            assert near(top_at(w, r, q.x, q.z), fmin(1.75 - p.z, 1.75 - p.x))
+        } }
+        w.remove(b, r)
+        assert w.ps[a].form == K_ROOF
+    }
+}
+
+test "the hammer and plan can build a hip" {
+    let r = blocks()
+    let w = room(r)
+    let a = NOBODY
+    let n: u32 = 0
+    for side in 0u32..2 {
+        let f = heading(side.to_f32() * PI / 2.0)
+        let done = false
+        for k in 0u32..30 {
+            if done { continue }
+            let i = put(mut w, r, K_ROOF, v3(0.0, 2.1, 0.0), f.mul(1.2).add(v3(0.0, 2.6 + k.to_f32() * 0.05, 0.0)))
+            if i != NOBODY {
+                done = true
+                n += 1
+            }
+        }
+    }
+    let hips: u32 = 0
+    for p in w.ps { if p.form == F_HIPL || p.form == F_HIPR { hips += 1 } }
+    assert n == 2
+    assert hips == 2
+}
+
+test "something on its top edge keeps a hip whole" {
+    let r = blocks()
+    let w = World.new()
+    let a = housed(mut w, r, 0.0, 0.0, 0.0)
+    let b = housed(mut w, r, 0.0, 0.0, 90.0)
+    assert w.ps[a].form == F_HIPL
+    let _ = w.add(deg_piece(K_ROOF, 0.0, 6.5, -3.0, 0.0), r)
+    assert w.ps[a].form == K_ROOF
+    assert w.ps[b].form == F_HIPR
+}
+
+test "only roofs of one grade join, and upgrading joins them" {
+    let r = blocks()
+    let w = World.new()
+    let a = housed(mut w, r, 0.0, 0.0, 0.0)
+    let b = housed(mut w, r, 0.0, 0.0, 90.0)
+    w.regrade(a, G_METAL, r)
+    assert w.ps[a].form == K_ROOF && w.ps[b].form == K_ROOF
+    w.regrade(b, G_METAL, r)
+    assert w.ps[a].form == F_HIPL && w.ps[b].form == F_HIPR
+}
+
+test "an inside corner fills up to the valley" {
+    let r = blocks()
+    let w = World.new()
+    let _ = w.add(deg_piece(K_FOUND, 3.0, 0.5, 0.0, 0.0), r)
+    let a = housed(mut w, r, 0.0, 0.0, 0.0)
+    let b = housed(mut w, r, 3.0, 3.0, 270.0)
+    assert w.settle(r) == 0
+    assert w.has(a, R_VALL) && w.has(b, R_VALR)
+    for i in 0u32..8 { for j in 0u32..8 {
+        // The higher of the two slopes over the square between them.
+        let x = 1.7 + i.to_f32() * 0.37
+        let z = -1.32 + j.to_f32() * 0.37
+        assert near(top_at(w, r, x, z), fmax(1.75 - z, x - 1.25))
+    } }
+}
+
+/// Two roofs whose feet share a corner, at every inside angle that tiles can make. None may leave a gap between
+/// them, apart from the two kinds the game leaves open too: a square and a triangle at 90 or 120 degrees.
+test "roofs on squares and triangles fill the inside angles" {
+    let r = blocks()
+    let holes: Vec<u32> = []
+    // First and second kind of roof, and the turn between them.
+    let sets: [[u32; 3]; 11] = [
+        [19, 19, 0], [19, 19, 60], [19, 19, 90], [19, 19, 120], [19, 18, 30], [19, 18, 60]
+        [18, 19, 30], [18, 19, 60], [18, 18, 0], [18, 18, 30], [18, 18, 60]
+    ]
+    for s in sets { holes.push(gap_holes(r, s[0], s[1], s[2].to_f32())) }
+    holes.push(gap_holes(r, K_TRIROOF, K_TRIROOF, 120.0))
+    for h in holes { assert h == 0 }
+}
+
+/// The corner is at the origin: the first roof's foot runs off to its right, the second's to its left.
+fn gap_holes(r: Rules, first: u32, second: u32, turn: f32) -> u32 {
+    let w = World.new()
+    let a = if first == K_ROOF { housed(mut w, r, -1.5, -1.5, 0.0) } else { housed3(mut w, r, -1.5, 0.0, 0.0) }
+    let e = v3(1.5, 0.0, 0.0).turn(rad(-turn))
+    let c = e.sub(heading(rad(-turn)).mul(1.5))
+    let b = if second == K_ROOF { housed(mut w, r, c.x, c.z, -turn) } else { housed3(mut w, r, e.x, e.z, -turn) }
+    let holes: u32 = 0
+    if w.has(a, if first == K_ROOF { R_LEFT } else { T_LEFT }) || w.has(b, if second == K_ROOF { R_RIGHT } else { T_RIGHT }) { holes += 100 }
+    // Fan out from the corner, from the middle of one roof to the middle of the other.
+    for k in 0u32..40 {
+        let d = heading(rad(205.0 - (turn + 50.0) * k.to_f32() / 39.0)).mul(0.8)
+        if top_at(w, r, d.x, d.z) < 0.3 { holes += 1 }
+    }
+    holes
 }

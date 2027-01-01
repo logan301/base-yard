@@ -40,18 +40,18 @@ pub const P_MAIN: u32 = 1
 pub const P_SKY: u32 = 2
 pub const P_RANGE: u32 = 3
 
-// Meshes after the building pieces, which take SHAPES * GRADES slots.
-pub const X_LAND: u32 = 125
-pub const X_TREE: u32 = 126
-pub const X_ROCK: u32 = 127
-pub const X_GRASS: u32 = 128
-pub const X_PLAN: u32 = 129
-pub const X_HAMMER: u32 = 130
-pub const X_DUMMY: u32 = 131
-pub const X_RIFLE: u32 = 132
-pub const X_GLASS: u32 = 133
-pub const X_FLASH: u32 = 134
-pub const X_MARK: u32 = 135
+// Meshes after the building pieces, which take SHAPES * GRADES slots: 0 to 274.
+pub const X_LAND: u32 = 275
+pub const X_TREE: u32 = 276
+pub const X_ROCK: u32 = 277
+pub const X_GRASS: u32 = 278
+pub const X_PLAN: u32 = 279
+pub const X_HAMMER: u32 = 280
+pub const X_DUMMY: u32 = 281
+pub const X_RIFLE: u32 = 282
+pub const X_GLASS: u32 = 283
+pub const X_FLASH: u32 = 284
+pub const X_MARK: u32 = 285
 
 pub fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s) }
 

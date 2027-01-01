@@ -342,7 +342,7 @@ fn Game.act(mut g: Game, a: u32) needs { Host } {
             g.say(if by < g.world.ps.len() { "Blocked by ${g.name_of(g.world.ps[by])}" } else { why(E_SPACE) })
             return
         }
-        g.world.ps[i].grade = a
+        g.world.regrade(i, a, g.rules)
         g.play(S_UPGRADE + a, 0.48, 0.0)
         if a == G_STONE { g.play(S_STONE, 1.0, 0.03) }
         if a >= G_METAL { g.play(S_METAL, 1.0, 0.04) }

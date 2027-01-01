@@ -121,18 +121,19 @@ pub fn Player.step(mut b: Player, w: World, r: Rules, wish: Wish, dt: f32) {
     let me = post_hull(b.p.add(v3(0.0, high * 0.5, 0.0)), 0.45, high * 0.5)
     for o in w.ps {
         let d = o.p.sub(b.p)
-        let k = body_of(o)
-        let reach = r.size[k] + 2.0
+        let reach = o.far_out(r) + 2.0
         if d.dot(d) > reach * reach { continue }
         let level = std.f32.abs(o.q.x) + std.f32.abs(o.q.z) < 0.01
-        for c in r.cols[k] {
-            if c.layer == L_LADDER {
-                if c.hull.moved(o.p, o.q).overlaps(me) { b.ladder = true }
-                continue
-            }
-            if c.layer & (L_BUILD | L_THING | 1) == 0 { continue }
-            if level && c.walk { b.meet(c.part, o.p, o.q.yaw(), feet, high, mut floor, mut roof) } else {
-                b.meet(round_part(c.hull.moved(v3(0.0, 0.0, 0.0), o.q)), o.p, 0.0, feet, high, mut floor, mut roof)
+        for k in bodies_of(o) {
+            for c in r.cols[k] {
+                if c.layer == L_LADDER {
+                    if c.hull.moved(o.p, o.q).overlaps(me) { b.ladder = true }
+                    continue
+                }
+                if c.layer & (L_BUILD | L_THING | 1) == 0 { continue }
+                if level && c.walk { b.meet(c.part, o.p, o.q.yaw(), feet, high, mut floor, mut roof) } else {
+                    b.meet(round_part(c.hull.moved(v3(0.0, 0.0, 0.0), o.q)), o.p, 0.0, feet, high, mut floor, mut roof)
+                }
             }
         }
     }

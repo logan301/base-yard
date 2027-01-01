@@ -167,9 +167,104 @@ pub fn solid_parts(shape: u32, g: u32) -> Vec<Part> {
         16 => spiral_steps(false)
         17 => spiral_steps(true)
         18 => [Part { n: 3, x: [-1.5, 1.5, 0.0, 0.0], z: [0.866, 0.866, -1.732, 0.0], lo: [0.0, 0.0, 3.0, 0.0], hi: [0.25, 0.25, 3.25, 0.0] }]
-        _ => [Part { n: 4, x: [-1.5, 1.5, 1.5, -1.5], z: [1.5, 1.5, -1.5, -1.5], lo: [0.0, 0.0, 3.0, 3.0], hi: [0.25, 0.25, 3.25, 3.25] }]
+        19 => [Part { n: 4, x: [-1.5, 1.5, 1.5, -1.5], z: [1.5, 1.5, -1.5, -1.5], lo: [0.0, 0.0, 3.0, 3.0], hi: [0.25, 0.25, 3.25, 3.25] }]
+        29 | 43 => if g == G_TWIG { [] } else { [join_part(shape, g)] }
+        30 | 31 | 32 | 37 | 38 | 39 | 40 | 44 | 50 | 51 | 52 | 53 | 54 => []
+        _ => [join_part(shape, g)]
     }
 }
+
+// ── Where roofs meet ───────────────────────────────────────────────────────────────────────
+
+/// A sloping slab with three corners, a quarter of a metre thick.
+fn slope3(a: V3, b: V3, c: V3) -> Part {
+    Part { n: 3, x: [a.x, b.x, c.x, 0.0], z: [a.z, b.z, c.z, 0.0], lo: [a.y, b.y, c.y, 0.0], hi: [a.y + 0.25, b.y + 0.25, c.y + 0.25, 0.0] }
+}
+
+/// Turned by `deg` about its origin, then moved.
+fn Part.put(p: Part, x: f32, z: f32, deg: f32) -> Part {
+    let q = p
+    for i in 0u64..4 {
+        let f = v3(p.x[i], 0.0, p.z[i]).turn(rad(deg))
+        q.x[i] = f.x + x
+        q.z[i] = f.z + z
+    }
+    q
+}
+
+/// How far a square roof hangs out past its side.
+fn overhang(g: u32) -> f32 { match g { 0 => 1.93, 1 => 2.02, 2 => 2.08, 3 => 2.12, _ => 2.27 } }
+
+/// One part of a roof join. Measured from the game's own solids, which are the same in every grade but for the overhangs.
+fn join_part(shape: u32, g: u32) -> Part {
+    match shape {
+        25 => slope3(v3(-1.5, 0.0, 1.5), v3(1.5, 0.0, 1.5), v3(-1.5, 3.0, -1.5))
+        27 => {
+            let w = overhang(g)
+            Part { n: 4, x: [1.5, w, w, 1.5], z: [1.5, 1.5, -1.5, -1.5], lo: [0.0, 0.0, 3.0, 3.0], hi: [0.25, 0.25, 3.25, 3.25] }
+        }
+        29 => {
+            let out: f32 = match g { 2 => 2.14, 4 => 2.04, _ => 2.1 }
+            let hi = 1.75 - out
+            Part { n: 4, x: [-1.5, 1.5, 1.5, -1.5], z: [1.5, 1.5, out, out], lo: [0.0, 0.0, hi - 0.1, hi - 0.1], hi: [0.25, 0.25, hi, hi] }
+        }
+        33 => slope3(v3(1.5, 0.0, 1.5), v3(1.5, 3.0, -1.5), v3(4.5, 3.0, -1.5))
+        41 => Part { n: 4, x: [1.5, 1.93, 0.43, 0.0], z: [0.866, 0.866, -1.732, -1.732], lo: [0.0, 0.0, 3.0, 3.0], hi: [0.25, 0.25, 3.25, 3.25] }
+        26 | 28 | 34 | 42 => flip_part(join_part(shape - 1, g))
+        // Upside-down triangles, point down in the corner.
+        35 => point_down().put(2.366, 0.0, -30.0)
+        36 => point_down().put(-2.366, 0.0, 30.0)
+        47 => point_down().put(1.5, -0.866, 0.0)
+        48 => point_down().put(-1.5, -0.866, 0.0)
+        49 => point_down().put(-3.0, 0.0, 60.0)
+        43 => join_part(R_FOOT, g).put(0.0, -0.634, 0.0)
+        45 => join_part(R_VALL, g).put(-0.549, 0.3175, 30.0)
+        _ => join_part(R_VALR, g).put(0.549, 0.3175, -30.0)
+    }
+}
+
+fn point_down() -> Part { slope3(v3(0.0, 0.0, 1.732), v3(1.5, 3.0, -0.866), v3(-1.5, 3.0, -0.866)) }
+
+/// A ridge cap: a board along the top of the slope `on`, its first two corners on the ridge.
+fn cap4(on: Part, x0: f32, x1: f32, z: f32, in0: f32, in1: f32) -> Part {
+    let p = Part { n: 4, x: [x0, x1, x1 - in1, x0 + in0], z: [z, z, z + 0.48, z + 0.48], lo: [0.0; 4], hi: [0.0; 4] }
+    for i in 0u64..4 {
+        let y = on.height(p.x[i], p.z[i])
+        p.lo[i] = y - 0.05
+        p.hi[i] = y + (if i < 2 { 0.2 } else { 0.07 })
+    }
+    p
+}
+
+/// The ridge cap of a roof or of one of its fillers.
+fn cap_part(shape: u32, g: u32) -> Part {
+    let flat = solid_parts(K_ROOF, g)[0]
+    match shape {
+        30 => cap4(flat, -1.5, 1.5, -1.5, 0.0, 0.0)
+        31 => cap4(flat, 1.5, overhang(g) + 0.1, -1.5, 0.0, 0.0)
+        32 => flip_part(cap_part(R_TOPL, g))
+        37 => cap4(join_part(R_VALL, g), 1.5, 4.5, -1.5, 0.0, 0.48)
+        38 => flip_part(cap_part(R_VALL + 4, g))
+        39 => down_cap().put(2.366, 0.0, -30.0)
+        40 => down_cap().put(-2.366, 0.0, 30.0)
+        44 => {
+            let p = Part { n: 3, x: [0.0, 0.29, -0.29, 0.0], z: [-1.732, -1.23, -1.23, 0.0], lo: [0.0; 4], hi: [0.0; 4] }
+            for i in 0u64..3 {
+                let y = solid_parts(K_TRIROOF, g)[0].height(p.x[i], p.z[i])
+                p.lo[i] = y - 0.05
+                p.hi[i] = y + (if i == 0 { 0.12 } else { 0.06 })
+            }
+            p
+        }
+        50 => cap_part(R_VALL + 4, g).put(-0.549, 0.3175, 30.0)
+        51 => cap_part(R_VALR + 4, g).put(0.549, 0.3175, -30.0)
+        52 => down_cap().put(1.5, -0.866, 0.0)
+        53 => down_cap().put(-1.5, -0.866, 0.0)
+        _ => down_cap().put(-3.0, 0.0, 60.0)
+    }
+}
+
+fn down_cap() -> Part { cap4(point_down(), -1.5, 1.5, -0.866, 0.277, 0.277) }
 
 // ── Meshes ────────────────────────────────────────────────────────────────────────────────────
 
@@ -436,12 +531,45 @@ fn ramp_mesh(mut o: Vec<f32>, low: bool, g: u32) {
 
 fn roof_mesh(mut o: Vec<f32>, shape: u32, g: u32) {
     let k = look_of(g)
-    let p = solid_parts(shape, g)[0]
+    let p = if shape < F_JOIN { solid_parts(shape, g)[0] } else { join_part(shape, g) }
     for i in 0u64..4 { p.lo[i] = p.lo[i] + 0.1 }
+    let side = shape == R_LEFT || shape == R_RIGHT || shape == T_LEFT || shape == T_RIGHT
+    let foot = shape == R_FOOT || shape == T_FOOT
+    if foot { for i in 2u64..4 { p.lo[i] = p.hi[i] - 0.1 } }
+    if side {
+        // An overhang runs on a little way past the foot of its roof.
+        let q = p
+        for i in 0u64..2 {
+            let j = 3 - i
+            q.x[i] += (p.x[i] - p.x[j]) * 0.12
+            q.z[i] += (p.z[i] - p.z[j]) * 0.12
+            q.lo[i] -= 0.36
+            q.hi[i] -= 0.36
+        }
+        p = q
+    }
     push_part(mut o, p, k.roof, k.edge, if g == G_METAL { M_PLY } else if g == G_TOP { M_BEAM } else { k.under })
-    if g == G_METAL || shape == K_TRIROOF { return }
+    if side {
+        // A board down the outer edge.
+        let a = p.top(1).add(v3(0.0, -0.1, 0.0))
+        let b = p.top(2).add(v3(0.0, -0.1, 0.0))
+        push_beam(mut o, a, b, v3(0.0, 1.0, 0.0), 0.07, 0.24, k.edge)
+        return
+    }
+    if foot {
+        push_beam(mut o, p.top(3).add(v3(0.0, -0.06, 0.0)), p.top(2).add(v3(0.0, -0.06, 0.0)), v3(0.0, 1.0, 0.0), 0.07, 0.16, k.edge)
+        return
+    }
+    if g == G_METAL || (shape != K_ROOF && shape != F_HIPL && shape != F_HIPR) { return }
     let n = v3(0.0, 0.7071, 0.7071)
-    for x in [-1.42f32, -0.5, 0.5, 1.42] { push_beam(mut o, v3(x, 0.04, 1.46), v3(x, 3.0, -1.5), n, 0.11, 0.1, k.beam) }
+    for x in [-1.42f32, -0.5, 0.5, 1.42] {
+        // On a hip the rafters stop where the other roof begins.
+        let z = if shape == F_HIPL { x } else if shape == F_HIPR { -x } else { -1.5 }
+        if z < 1.3 { push_beam(mut o, v3(x, 0.04, 1.46), v3(x, 1.5 - z, z), n, 0.11, 0.1, k.beam) }
+    }
+    if shape == K_ROOF { return }
+    let e: f32 = if shape == F_HIPL { 1.0 } else { -1.0 }
+    push_beam(mut o, v3(1.46 * e, 0.06, 1.46), v3(-1.46 * e, 2.98, -1.46), v3(0.4082 * e, 0.8165, 0.4082), 0.12, 0.1, k.beam)
 }
 
 pub fn piece_mesh(shape: u32, g: u32) -> Vec<f32> {
@@ -459,6 +587,11 @@ pub fn piece_mesh(shape: u32, g: u32) -> Vec<f32> {
             for p in solid_parts(shape, g) { push_part(mut o, p, k.beam, k.beam, k.beam) }
         }
         18 | 19 => roof_mesh(mut o, shape, g)
+        30 | 31 | 32 | 37 | 38 | 39 | 40 | 44 | 50 | 51 | 52 | 53 | 54 => {
+            let k = look_of(g)
+            push_part(mut o, cap_part(shape, g), k.roof, k.edge, k.edge)
+        }
+        s if s >= F_JOIN => roof_mesh(mut o, shape, g)
         _ => wall_mesh(mut o, shape, g)
     }
     o
