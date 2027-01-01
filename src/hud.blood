@@ -256,7 +256,8 @@ fn touch_help() -> str {
 pub fn menu_html(g: Game) -> str {
     let o = "<div class=\"menu\"><h1>Base Yard</h1><button class=\"go\" data-a=\"play\">${if g.begun { "Keep building" } else { "Build" }}</button><div class=\"cols\"><section><h2>Controls</h2>"
     if g.touch { o.push(touch_help()) } else {
-    o.push("<dl><dt><kbd>1</kbd> to <kbd>6</kbd></dt><dd>Plan, hammer, your items</dd><dt><kbd>Tab</kbd></dt><dd>Inventory</dd><dt>Left click</dt><dd>Place, or swing the hammer</dd><dt>Hold right click</dt><dd>Plan or hammer wheel</dd><dt><kbd>R</kbd></dt><dd>Rotate</dd>")
+    o.push("<dl><dt><kbd>1</kbd> to <kbd>6</kbd></dt><dd>Plan, hammer, your items</dd><dt><kbd>Tab</kbd></dt><dd>Inventory</dd><dt>Left click</dt><dd>Place, or swing the hammer</dd><dt>Hold right click</dt><dd>Plan or hammer wheel</dd><dt><kbd>R</kbd></dt><dd>Rotate the piece in hand</dd>")
+    o.push("<dt><kbd>${key_name(g.demo_key)}</kbd></dt><dd>Demolish what you look at${if g.demo_key == "KeyR" { ", hammer in hand" } else { "" }}</dd>")
     o.push("<dt><kbd>${key_name(g.snap_key)}</kbd></dt><dd>Snap to walls (hold). With <kbd>R</kbd>, flip stairs</dd><dt><kbd>E</kbd></dt><dd>Open. Hold to pick up</dd><dt><kbd>${key_name(g.fly_key)}</kbd></dt><dd>Noclip</dd>")
     o.push("<dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Move. <kbd>Shift</kbd> run, <kbd>Ctrl</kbd> crouch, <kbd>Space</kbd> jump</dd></dl>")
     }
@@ -264,6 +265,7 @@ pub fn menu_html(g: Game) -> str {
     if !g.touch {
         o.push(key_row(g, "Noclip key", 1, g.fly_key))
         o.push(key_row(g, "Snapping key", 2, g.snap_key))
+        o.push(key_row(g, "Demolish key", 3, g.demo_key))
     }
     if g.note.len() > 0 { o.push("<p class=\"note\">${g.note}</p>") }
     o.push("<div class=\"row\"><span>Snapping</span><div class=\"pick3\">")

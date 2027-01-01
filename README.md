@@ -7,7 +7,8 @@ Building plan, hammer, and 508 deployables. All 20 pieces from the wheel, five g
 - **Tab** opens the inventory. Click an item, drag it to the belt, or hover it and press 3 to 6.
 - **E** opens doors, hatches and gates. Hold it to pick something up (most things need the hammer out, as in the game).
 - **Left Shift** held snaps deployables to walls, corners and each other. With **R** it flips L and U stairs.
-- **N** is noclip. That key, the snapping key and six sound sliders are in the menu.
+- **R** turns the piece in hand. With the hammer out it demolishes what you look at; on any other key, demolish works whatever you hold.
+- **N** is noclip. That key, the snapping key, the demolish key and six sound sliders are in the menu.
 
 ## How it's made
 

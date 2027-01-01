@@ -89,7 +89,8 @@ pub struct Game {
     pub snap: u32
     pub fly_key: str
     pub snap_key: str
-    /// Which key is being chosen: 1 noclip, 2 snapping.
+    pub demo_key: str
+    /// Which key is being chosen: 1 noclip, 2 snapping, 3 demolish.
     pub asking: u32
     pub note: str
     pub time: f32
@@ -133,7 +134,7 @@ pub fn Game.new() -> Game {
         aim: NO_AIM, good: NO_AIM, hover: NO_HIT
         ring: false, ring_x: 0.0, ring_y: 0.0, ring_sel: 0, acts: [], on: 0
         keys: [], stick_x: 0.0, stick_z: 0.0, falling: [], swing: 0.0, hit_due: false, bob: 0.0, walked: 0.0
-        sens: 100.0, fov: 90.0, vols: [70.0, 100.0, 100.0, 100.0, 100.0, 100.0], snap: 2, fly_key: "KeyN", snap_key: "ShiftLeft", asking: 0, note: ""
+        sens: 100.0, fov: 90.0, vols: [70.0, 100.0, 100.0, 100.0, 100.0, 100.0], snap: 2, fly_key: "KeyN", snap_key: "ShiftLeft", demo_key: "KeyR", asking: 0, note: ""
         time: 0.0, rolls: 0, toast: "", toast_t: 0.0, save_t: 0.0, grass: scatter(5200, 0.0, 52.0, 2000, 0.7, 1.5), mow: true
         ui: Vec.filled<str>(U_COUNT, "?"), bag: false, tab: 0, find: "", over: BLOCK, pics: move pics, want: [], meshes: []
         press: false, press_t: 0.0, press_at: v3(0.0, 0.0, 0.0), use_t: -1.0, use_id: 0
@@ -335,6 +336,14 @@ fn Game.act(mut g: Game, a: u32) needs { Host } {
         g.play(S_PLACE, 1.0, 0.02)
     }
     g.changed()
+}
+
+/// The demolish key: takes out what is looked at, as the hammer's wheel does.
+fn Game.demolish(mut g: Game) needs { Host } {
+    if !g.hover.ok || g.hover.t > REACH || g.hover.idx >= g.world.ps.len() { return }
+    g.on = g.world.ps[g.hover.idx].id
+    g.ring = false
+    g.act(7)
 }
 
 fn Game.breaks(mut g: Game, p: Piece) needs { Host } {
@@ -655,11 +664,13 @@ fn Game.answer(mut g: Game, code: str) needs { Host } {
         g.note = ""
         return
     }
-    if taken_key(code) || (g.asking == 1 && code == g.snap_key) || (g.asking == 2 && code == g.fly_key) || (g.asking == 1 && code == "ShiftLeft") {
+    // Demolish may share R with rotate, and only snapping may share Left Shift with run.
+    let used = (taken_key(code) && !(g.asking == 3 && code == "KeyR")) || (g.asking != 2 && code == "ShiftLeft")
+    if used || (g.asking != 1 && code == g.fly_key) || (g.asking != 2 && code == g.snap_key) || (g.asking != 3 && code == g.demo_key) {
         g.note = "${key_name(code)} is already used"
         return
     }
-    if g.asking == 1 { g.fly_key = code.clone() } else { g.snap_key = code.clone() }
+    match g.asking { 1 => { g.fly_key = code.clone() }, 2 => { g.snap_key = code.clone() }, _ => { g.demo_key = code.clone() } }
     g.asking = 0
     g.note = ""
     g.keep_set()
@@ -690,6 +701,11 @@ pub fn Game.key(mut g: Game, code: str, down: bool) needs { Host } {
     }
     if code == g.fly_key {
         g.fly()
+        return
+    }
+    // On R, a piece in hand is turned instead.
+    if code == g.demo_key && !(code == "KeyR" && g.has_piece()) {
+        g.demolish()
         return
     }
     match code {
@@ -792,6 +808,7 @@ pub fn Game.type_in(mut g: Game, name: str, v: str) { if name == "find" { g.find
 fn Game.keep_set(g: Game) needs { Host } {
     let s = "${g.sens.to_u32()},${g.fov.to_u32()},${g.snap},${g.fly_key},${g.snap_key}"
     for v in g.vols { s.push(",${v.to_u32()}") }
+    s.push(",${g.demo_key}")
     Host.save(bytes("set3"), bytes(s))
 }
 
@@ -848,7 +865,7 @@ pub fn Game.load(mut g: Game, key: str, val: str) needs { Host } {
         return
     }
     let v = val.split(",")
-    if key == "set2" && v.len() == 3 || key == "set3" && v.len() == 11 {
+    if key == "set2" && v.len() == 3 || key == "set3" && (v.len() == 11 || v.len() == 12) {
         g.sens = num_in(v[0], 100.0, 10.0, 300.0)
         g.fov = num_in(v[1], 90.0, 70.0, 110.0)
         if v.len() == 3 {
@@ -859,6 +876,7 @@ pub fn Game.load(mut g: Game, key: str, val: str) needs { Host } {
         if v[3].len() > 0 { g.fly_key = v[3].clone() }
         if v[4].len() > 0 { g.snap_key = v[4].clone() }
         for i in 0u64..6 { g.vols[i] = num_in(v[5 + i], 100.0, 0.0, 100.0) }
+        if v.len() == 12 && v[11].len() > 0 { g.demo_key = v[11].clone() }
     }
     if key == "belt3" {
         for i in 0..v.len() { for n in 0..g.rules.items.len() { if i + 2 < BELT && g.rules.items[n].code == v[i] { g.belt[i + 2] = n.to_u32() } } }
