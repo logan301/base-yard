@@ -8,6 +8,8 @@ pub const J_PROP: u32 = 1
 pub const J_BESIDE: u32 = 2
 pub const J_GROUND: u32 = 3
 pub const J_FREE: u32 = 4
+/// Anywhere over a boat building station's netting.
+pub const J_NET: u32 = 5
 pub const J_PLUG: u32 = 6
 pub const J_HOLE: u32 = 7
 pub const NO_SOCK: u32 = 999
@@ -19,6 +21,9 @@ pub const L_BUILD: u32 = 8
 pub const L_EARTH: u32 = 16
 pub const L_KEEP_OUT: u32 = 32
 pub const L_LADDER: u32 = 64
+pub const L_BOAT: u32 = 128
+/// Building blocks of either sort. A base and a boat never stand in the same place.
+pub const L_BLOCKS: u32 = 136
 /// A solid that only gets in the way of building blocks.
 const ONLY_BLOCKS: u32 = 32
 
@@ -98,7 +103,8 @@ pub struct Info {
     pub line_up: bool
 }
 
-pub struct Item { pub code: str, pub name: str, pub kind: u32, pub tab: u32, pub shape: str, pub paint: Vec<f32>, pub moves: u32 }
+/// `boat` is 1 for what goes only on boats, and 2 for what never does.
+pub struct Item { pub code: str, pub name: str, pub kind: u32, pub tab: u32, pub shape: str, pub paint: Vec<f32>, pub moves: u32, pub boat: u32 }
 
 pub struct Rules {
     pub socks: Vec<Vec<Sock>>
@@ -116,6 +122,8 @@ pub struct Rules {
     pub cols: Vec<Vec<Col>>
     /// How far each of those reaches from its origin.
     pub size: Vec<f32>
+    /// Points of a boat block that must be inside the building station.
+    pub inside: Vec<Vec<V3>>
 }
 
 /// Rows of numbers. With `keep`, only rows whose first number it allows.
@@ -167,7 +175,7 @@ pub fn Rules.new() -> Rules { Rules.build([], true) }
 pub fn Rules.only(codes: Vec<str>) -> Rules { Rules.build(codes, false) }
 
 fn Rules.build(codes: Vec<str>, all: bool) -> Rules {
-    let z = Rules { socks: [], mods: [], vols: [], near: [], info: [], sight: [], pulls: [], spots: [], pads: [], lists: [], items: [], cols: [], size: [] }
+    let z = Rules { socks: [], mods: [], vols: [], near: [], info: [], sight: [], pulls: [], spots: [], pads: [], lists: [], items: [], cols: [], size: [], inside: [] }
     // Items first, because they say which profiles are wanted.
     let keep: Vec<bool> = []
     for k in 0..KINDS { keep.push(true) }
@@ -182,7 +190,7 @@ fn Rules.build(codes: Vec<str>, all: bool) -> Rules {
         if wanted { keep[kind.to_u64()] = true }
         let paint: Vec<f32> = []
         if wanted { for c in w[5].split(" ") { if c.len() > 1 { paint.push(paint_of(c)) } } }
-        z.items.push(Item { code: code, name: w[1].clone(), kind: kind, tab: (std.num.parse_u64(w[3]) ?? 0).to_u32(), shape: if wanted { w[4].clone() } else { "" }, paint: paint, moves: moves_of(w[4]) })
+        z.items.push(Item { code: code, name: w[1].clone(), kind: kind, tab: (std.num.parse_u64(w[3]) ?? 0).to_u32(), shape: if wanted { w[4].clone() } else { "" }, paint: paint, moves: moves_of(w[4]), boat: if w.len() > 6 { (std.num.parse_u64(w[6].trim()) ?? 0).to_u32() } else { 0 } })
     }
     let blank = Info {
         mid: v3(0.0, 0.0, 0.0), half: v3(0.1, 0.1, 0.1), reach: 4.0, turns: false, turns_after: false, far_ok: false
@@ -199,6 +207,7 @@ fn Rules.build(codes: Vec<str>, all: bool) -> Rules {
         z.pulls.push([])
         z.spots.push([])
         z.pads.push([])
+        z.inside.push([])
         z.info.push(blank)
     }
     for r in rows_for(info_rows(), keep) {
@@ -235,20 +244,21 @@ fn Rules.build(codes: Vec<str>, all: bool) -> Rules {
     }
     for r in rows_for(att_rows(), keep) { z.pulls[r[0].to_u64()].push(Pull { group: r[1].to_u32(), p: at3(r, 2) }) }
     for r in rows_for(prox_rows(), keep) { z.near[r[0].to_u64()].push(at3(r, 1)) }
+    for r in rows_for(area_rows(), keep) { z.inside[r[0].to_u64()].push(at3(r, 1)) }
     for r in rows_for(los_rows(), keep) { z.sight[r[0].to_u64()].push(at3(r, 1)) }
     for r in rows_for(spot_rows(), keep) { z.spots[r[0].to_u64()].push(Spot { slot: r[1].to_u32(), p: at3(r, 2), q: at4(r, 5) }) }
     for r in rows_for(snap_rows(), keep) {
         z.pads[r[0].to_u64()].push(Pads { sock: r[1].to_u32(), every: r[2], wall: r[3], corner: r[4], same: r[5], corners: r[6] > 0.5, sames: r[7] > 0.5 })
     }
     for r in rows(list_rows()) {
-        let on = Vec.filled<bool>(22 + z.items.len(), false)
+        let on = Vec.filled<bool>(KINDS.to_u64() + z.items.len(), false)
         for x in r { if x >= 0.0 && x.to_u64() < on.len() { on[x.to_u64()] = true } }
         z.lists.push(on)
     }
     for f in 0..SHAPES {
         for g in 0..GRADES {
             let hs: Vec<Col> = []
-            for p in solid_parts(f, g) { hs.push(Col { hull: part_hull(p), part: p, layer: L_BUILD, flags: 0, leaf: 0, walk: true }) }
+            for p in solid_parts(f, g) { hs.push(Col { hull: part_hull(p), part: p, layer: if f >= F_BOAT { L_BOAT } else { L_BUILD }, flags: 0, leaf: 0, walk: true }) }
             z.keep_cols(move hs)
         }
     }
@@ -271,9 +281,15 @@ fn Rules.build(codes: Vec<str>, all: bool) -> Rules {
             while i < raw.len() && raw[i][0].to_u32() == it.kind {
                 let r = raw[i]
                 let q = at4(r, 8)
+                let leaf: u32 = 0
                 let h = shape_hull((match r[1].to_u32() { 1 => 2, 2 => 1, _ => 0 }), at3(r, 5).add(at3(r, 2).by(q)), q, at3(r, 12))
+                if it.moves == MOVES_RAMP && r[15].to_u32() & L_THING != 0 && h.mid.z > 0.6 {
+                    leaf = if h.mid.z > 6.11 { 3 } else if h.mid.z > 3.33 { 2 } else { 1 }
+                    let s = leaf_swing(it.moves, leaf, open.to_f32())
+                    h = h.moved(s.p, s.q)
+                }
                 let part = round_part(h)
-                cs.push(Col { hull: h, part: part, layer: r[15].to_u32(), flags: r[16].to_u32(), leaf: 0, walk: true })
+                cs.push(Col { hull: h, part: part, layer: r[15].to_u32(), flags: r[16].to_u32(), leaf: leaf, walk: true })
                 i += 1
             }
             look_cols(it, z.info[it.kind.to_u64()], open == 1, mut cs)

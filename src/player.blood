@@ -13,6 +13,11 @@ pub struct Player {
     /// Seconds until the next jump is allowed.
     pub rest: f32
     pub ladder: bool
+    /// How far the feet are under water, and whether that is deep enough to swim.
+    pub deep: f32
+    pub swims: bool
+    /// Seconds left of pulling yourself up out of the water.
+    pub hoist: f32
 }
 
 /// What the player is asking for this frame. `x` is right, `z` is forward, both -1..1.
@@ -22,6 +27,12 @@ pub struct Wish { pub x: f32, pub z: f32, pub jump: bool, pub duck: bool, pub ru
 
 const BODY_R: f32 = 0.48
 const STEP: f32 = 0.5
+/// The water is this deep when you start to swim, and this shallow when you stand again. Both are the game's.
+const SWIM: f32 = 1.17
+const WADE: f32 = 0.9
+/// How deep you float, and how high you can pull yourself up out of the water.
+const FLOAT: f32 = 1.32
+const CLIMB: f32 = 2.2
 pub const YARD_R: f32 = 55.0
 
 pub fn Player.dir(p: Player) -> V3 {
@@ -41,14 +52,14 @@ pub fn land(x: f32, z: f32) -> f32 {
 }
 
 /// Noclip goes where you look, at the game's own speeds: 10 m/s, 50 running, 2 crouching.
-fn Player.fly(mut b: Player, wish: Wish, dt: f32) {
+fn Player.fly(mut b: Player, w: World, wish: Wish, dt: f32) {
     let right = v3(std.f32.cos(b.yaw), 0.0, -std.f32.sin(b.yaw))
     let want = b.dir().mul(wish.z).add(right.mul(wish.x))
     if wish.jump { want.y += 1.0 }
     let speed: f32 = if wish.run { 50.0 } else if wish.duck { 2.0 } else { 10.0 }
     b.v = if want.len() > 1.0 { want.norm().mul(speed) } else { want.mul(speed) }
     b.p = b.p.add(b.v.mul(dt))
-    b.p.y = clampf(b.p.y, land(b.p.x, b.p.z) - 1.0, 120.0)
+    b.p.y = clampf(b.p.y, w.land(b.p.x, b.p.z) - 1.0, 120.0)
     b.ground = false
     b.tall += (1.8 - b.tall) * fmin(1.0, dt * 12.0)
 }
@@ -73,7 +84,7 @@ fn Player.meet(mut b: Player, q: Part, o: V3, yaw: f32, feet: f32, high: f32, mu
     let top = o.y + clampf(q.height(near.x, near.z), fmin(q.hi[0], fmin(q.hi[1], q.hi[2])), fmax(q.hi[0], fmax(q.hi[1], q.hi[2])))
     let low = o.y + fmin(q.lo[0], fmin(q.lo[1], q.lo[2]))
     if c.y > 0.0 && q.lo[0] != q.lo[2] { low = top - (q.hi[0] - q.lo[0]) }
-    if top <= feet + STEP {
+    if top <= feet + (if b.hoist > 0.0 { CLIMB } else { STEP }) {
         if gap < 0.2 { floor = fmax(floor, top) }
     } else if low >= feet + high * 0.75 {
         if gap < 0.2 { roof = fmin(roof, low) }
@@ -83,8 +94,10 @@ fn Player.meet(mut b: Player, q: Part, o: V3, yaw: f32, feet: f32, high: f32, mu
 pub fn Player.step(mut b: Player, w: World, r: Rules, wish: Wish, dt: f32) {
     b.rest = fmax(0.0, b.rest - dt)
     if b.free {
-        b.fly(wish, dt)
-        b.keep_in()
+        b.swims = false
+        b.hoist = 0.0
+        b.fly(w, wish, dt)
+        b.keep_in(w)
         return
     }
     let f = heading(b.yaw)
@@ -93,7 +106,9 @@ pub fn Player.step(mut b: Player, w: World, r: Rules, wish: Wish, dt: f32) {
     let l = want.len()
     if l > 1.0 { want = want.mul(1.0 / l) }
     // Rust's own speeds.
-    let speed: f32 = if wish.duck { 1.7 } else if wish.run { 5.5 } else { 2.8 }
+    b.swims = b.deep > SWIM || (b.swims && b.deep > WADE)
+    b.hoist = if b.swims { 0.5 } else { fmax(0.0, b.hoist - dt) }
+    let speed: f32 = if b.swims { if wish.run { 4.0 } else { 2.5 } } else if wish.duck { 1.7 } else if wish.run { 5.5 } else { 2.8 }
     let grip = fmin(1.0, dt * (if b.ground { 14.0 } else { 3.0 }))
     b.v.x += (want.x * speed - b.v.x) * grip
     b.v.z += (want.z * speed - b.v.z) * grip
@@ -106,7 +121,12 @@ pub fn Player.step(mut b: Player, w: World, r: Rules, wish: Wish, dt: f32) {
             b.v.z *= 0.5
         }
     }
-    if wish.jump && (b.ground || b.ladder) && b.rest <= 0.0 {
+    if b.swims {
+        // Water carries you: you float with your head out unless you look down and swim, or hold crouch.
+        let up = if wish.duck { -2.0 } else if wish.z > 0.0 && b.pitch < -0.5 { b.dir().y * speed } else { clampf((b.deep - FLOAT) * (if wish.jump { 5.0 } else { 3.0 }), -2.0, if wish.jump { 3.0 } else { 1.6 }) }
+        b.v.y += 24.5 * dt
+        b.v.y += (up - b.v.y) * fmin(1.0, dt * 6.0)
+    } else if wish.jump && (b.ground || b.ladder) && b.rest <= 0.0 {
         b.v.y = if b.ladder { 4.0 } else { 9.0 }
         b.ground = false
         b.rest = 0.5
@@ -114,7 +134,7 @@ pub fn Player.step(mut b: Player, w: World, r: Rules, wish: Wish, dt: f32) {
     b.p = b.p.add(v3(b.v.x * dt, 0.0, b.v.z * dt))
     let feet = b.p.y
     let next = feet + b.v.y * dt
-    let floor = land(b.p.x, b.p.z)
+    let floor = w.land(b.p.x, b.p.z)
     let roof: f32 = 1000.0
     let high = b.tall
     b.ladder = false
@@ -130,7 +150,7 @@ pub fn Player.step(mut b: Player, w: World, r: Rules, wish: Wish, dt: f32) {
                     if c.hull.moved(o.p, o.q).overlaps(me) { b.ladder = true }
                     continue
                 }
-                if c.layer & (L_BUILD | L_THING | 1) == 0 { continue }
+                if c.layer & (L_BLOCKS | L_THING | 1) == 0 { continue }
                 if level && c.walk { b.meet(c.part, o.p, o.q.yaw(), feet, high, mut floor, mut roof) } else {
                     b.meet(round_part(c.hull.moved(v3(0.0, 0.0, 0.0), o.q)), o.p, 0.0, feet, high, mut floor, mut roof)
                 }
@@ -151,10 +171,11 @@ pub fn Player.step(mut b: Player, w: World, r: Rules, wish: Wish, dt: f32) {
     let tall: f32 = if wish.duck { 1.2 } else { 1.8 }
     if tall > b.tall && b.p.y + tall > roof { tall = b.tall }
     b.tall += (tall - b.tall) * fmin(1.0, dt * 12.0)
-    b.keep_in()
+    b.keep_in(w)
 }
 
-fn Player.keep_in(mut b: Player) {
+fn Player.keep_in(mut b: Player, w: World) {
+    if w.afloat { return }
     let far = std.f32.sqrt(b.p.x * b.p.x + b.p.z * b.p.z)
     if far > YARD_R {
         b.p.x *= YARD_R / far

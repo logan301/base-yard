@@ -1,7 +1,7 @@
 /// GLSL for the yard. `u` is one array of vec4: see `Game.uniforms` for the slots.
 namespace yard
 
-fn glsl(parts: Vec<str>) -> str {
+pub fn glsl(parts: Vec<str>) -> str {
     let s = """
     #version 300 es
     precision highp float;
@@ -44,7 +44,7 @@ fn hash2(x: f32, y: f32) -> f32 {
 
 fn part(x: f32) -> f32 { x - std.f32.floor(x) }
 
-fn glsl_noise() -> str {
+pub fn glsl_noise() -> str {
     """
     float h1(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
     // `grain` holds the four corners of every noise cell. Working them out here instead looks the same, but
@@ -81,7 +81,10 @@ pub fn sky_fs() -> str {
     in vec2 q; out vec4 o;
     void main(){
       vec3 d=normalize(u[14].xyz+(q.x-u[14].w)*u[12].xyz+q.y*u[13].xyz);
+      // Below the horizon there is only deep water, and under water there is nothing else.
+      if(u[11].y>.5){o=vec4(tone(mix(vec3(.012,.085,.095),vec3(.05,.22,.22),smoothstep(-.3,1.,d.y))),1.);return;}
       vec3 c=skyc(d);
+      if(u[11].z>.5)c=mix(c,vec3(.014,.062,.072),smoothstep(-.03,-.14,d.y));
       if(d.y>.015){
         vec2 p=d.xz/(d.y+.12)*1.5+TIME*.006;
         float n=fbm(p*1.3)*.75+fbm(p*4.1+3.)*.3;
@@ -121,8 +124,8 @@ fn vs_body() -> str {
         nn=u[15].xyz*nn.x+u[16].xyz*nn.y+u[17].xyz*nn.z;
         return EYE+u[15].xyz*q.x+u[16].xyz*q.y+u[17].xyz*q.z;}
       if(m>=20.&&m<24.)q*=b.x;
-      // A garage door rolls up into its top edge.
-      q.y=mix(q.y,2.78,a.w*.92);
+      // A garage door rolls up into its top edge. So does a sail. The rope of an anchor runs out instead.
+      float k=floor(a.w*.1);q.y=k<1.5?mix(q.y,k<.5?2.78:5.46,(a.w-k*10.)*.92):1.69+(q.y-1.69)*(1.+(a.w-20.)*15.5);
       q=turn(q)+a.xyz; nn=turn(nn);
       if(m==20.||m==23.){float w=sin(TIME*1.7+a.x*.35+a.z*.27)+.5*sin(TIME*3.1+a.x);
         q.xz+=w*(m==23.?.10*p.y/.4*b.x:.012*p.y);}
@@ -220,7 +223,8 @@ fn lit_fs(surface: Vec<str>, first: str) -> str {
       col+=glow*vec3(2.4,.85,.2)*(.8+.2*sin(TIME*9.+wp.x*8.));
       float f=1.-exp(-pow(far*.0060,1.6));
       vec3 dir=-V;dir.y=max(dir.y,.02);
-      col=mix(col,skyc(normalize(dir)),f);
+      if(u[11].y>.5){f=1.-exp(-far*.10);col=mix(col*vec3(.45,.8,.8),vec3(.012,.085,.095),f);}
+      else col=mix(col,skyc(normalize(dir)),f);
       o=vec4(tone(col),1.);
     }
     """])

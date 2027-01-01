@@ -23,6 +23,13 @@ pub const E_PLANT: u32 = 18
 pub const E_DOOR: u32 = 19
 pub const E_WATER: u32 = 20
 pub const E_MOVED: u32 = 21
+pub const E_BOAT: u32 = 22
+pub const E_HULL: u32 = 23
+pub const E_NO_BOAT: u32 = 24
+pub const E_NET: u32 = 25
+pub const E_LIMIT: u32 = 26
+pub const E_ALL: u32 = 27
+pub const E_BLOCKS: u32 = 28
 
 pub fn why(e: u32) -> str {
     match e {
@@ -31,7 +38,9 @@ pub fn why(e: u32) -> str {
         11 => "Must be placed on a construction", 12 => "Cannot be placed on constructions", 13 => "Can't deploy inside objects"
         14 => "Not enough space", 15 => "Cannot stack building privileges", 16 => "Cannot connect two buildings with cupboards"
         17 => "Line of sight blocked", 18 => "Must be placed in terrain or planter", 19 => "Can't deploy on door", 20 => "Must be placed in water"
-        21 => "You cannot move while building this", _ => ""
+        21 => "You cannot move while building this", 22 => "Must be placed on a player boat in edit mode", 23 => "Must be placed on the boat hull"
+        24 => "Cannot be placed on boats", 25 => "Must be placed on boat building netting", 26 => "Cannot deploy any more of this item."
+        27 => "Deployable limit reached", 28 => "A boat can have $BOAT_BLOCKS blocks", _ => ""
     }
 }
 
@@ -59,11 +68,11 @@ pub struct Body { pub eye: V3, pub dir: V3, pub feet: V3, pub tall: f32, pub fre
 @derive(Copy)
 pub struct Hand { pub kind: u32, pub item: u32, pub turns: u32, pub shift: bool, pub mode: u32 }
 
-fn Hand.who(h: Hand) -> u64 { if h.item == BLOCK { h.kind.to_u64() } else { h.item.to_u64() + 22 } }
+fn Hand.who(h: Hand) -> u64 { if h.item == BLOCK { h.kind.to_u64() } else { h.item.to_u64() + KINDS.to_u64() } }
 
 fn Hand.spin(h: Hand, i: Info) -> V3 { i.start.add(i.step.mul(h.turns.to_f32())) }
 
-const LOOK_AT: u32 = 27
+const LOOK_AT: u32 = 155
 
 /// The joint under the crosshair that this kind of piece could snap to.
 fn World.pick(w: World, r: Rules, b: Body, h: Hand, mut who: u64, mut sock: u64) -> bool {
@@ -156,6 +165,10 @@ fn stand(r: Rules, h: Hand, m: u64, eye: V3, dir: V3, at: V3, n: V3) -> Aim {
     let s = r.socks[h.kind.to_u64()][m]
     let spin = euler_q(h.spin(i))
     let q = STILL
+    if s.ty == J_NET {
+        // A first hull goes wherever you point on the netting, turned the way you look, with its deck just above the water.
+        return Aim { show: true, err: E_OK, p: v3(at.x, DECK_Y, at.z), q: look_q(v3(dir.x, 0.0, dir.z).norm(), v3(0.0, 1.0, 0.0)), m: m.to_u32(), host: NOBODY, kin: false, by: NOBODY }
+    }
     if s.ty == J_GROUND {
         q = look_q(v3(dir.x, 0.0, dir.z).norm(), if s.lean { n } else { v3(0.0, 1.0, 0.0) }).mul(yaw_q(s.q.yaw())).mul(spin)
     } else if s.lean {
@@ -174,7 +187,7 @@ fn stand(r: Rules, h: Hand, m: u64, eye: V3, dir: V3, at: V3, n: V3) -> Aim {
     Aim { show: true, err: E_OK, p: at.sub(s.p.by(q)), q: q, m: m.to_u32(), host: NOBODY, kin: false, by: NOBODY }
 }
 
-fn sway(a: Q4, b: Q4, t: f32) -> Q4 {
+pub fn sway(a: Q4, b: Q4, t: f32) -> Q4 {
     let k = if a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0.0 { -1.0 } else { 1.0 }
     Q4 { x: a.x + (b.x * k - a.x) * t, y: a.y + (b.y * k - a.y) * t, z: a.z + (b.z * k - a.z) * t, w: a.w + (b.w * k - a.w) * t }.norm()
 }
@@ -249,13 +262,13 @@ fn World.passes(w: World, r: Rules, h: Hand, mut o: Aim) -> u32 {
             }
             3 => {
                 let want = c.a[0] > 0.5
-                if (land(at.x, at.z) > at.y) != want { return if want { E_ABOVE } else { E_BURIED } }
+                if (w.land(at.x, at.z) > at.y) != want { return if want { E_ABOVE } else { E_BURIED } }
             }
             4 => {
                 let mask = c.a[1].to_u32()
                 let want = c.a[2] > 0.5
                 if (w.touching(r, ball_hull(at, c.a[0]), mask, NOBODY, false) != NOBODY) != want {
-                    return if want && mask == L_BUILD { E_ON_BUILD } else if want && mask == L_EARTH { E_PLANT } else if !want && mask & L_BUILD != 0 { E_NOT_BUILD } else { E_SPACE }
+                    return if want && mask & ~L_BLOCKS == 0 { E_ON_BUILD } else if want && mask == L_EARTH { E_PLANT } else if !want && mask & L_BLOCKS != 0 { E_NOT_BUILD } else { E_SPACE }
                 }
             }
             7 => return E_WATER,
@@ -267,11 +280,41 @@ fn World.passes(w: World, r: Rules, h: Hand, mut o: Aim) -> u32 {
                 }
                 if any != (c.a[1] > 0.5) { return E_SPACE }
             }
-            9 => { if (w.touching(r, ball_hull(at, c.a[0]), L_BUILD, NOBODY, true) != NOBODY) != (c.a[1] > 0.5) { return if c.a[1] > 0.5 { E_ON_BUILD } else { E_NOT_BUILD } } }
+            9 => { if (w.touching(r, ball_hull(at, c.a[0]), L_BLOCKS, NOBODY, true) != NOBODY) != (c.a[1] > 0.5) { return if c.a[1] > 0.5 { E_ON_BUILD } else { E_NOT_BUILD } } }
+            10 => {
+                let want = c.a[1] > 0.5
+                let on = w.touching(r, ball_hull(at, c.a[0]), L_BOAT, NOBODY, true)
+                if on == NOBODY && want { return E_BOAT }
+                if on != NOBODY && !want { return E_NO_BOAT }
+                if want && c.a[2] > 0.5 && !w.near_hull(r, ball_hull(at, c.a[0])) { return E_HULL }
+            }
+            11 => { if at.y > c.a[1] && w.touching(r, ball_hull(at, c.a[0]), L_BOAT, NOBODY, true) != NOBODY { return E_SPACE } }
+            12 => {
+                let n: f32 = 0.0
+                for p in w.ps { if p.item == h.item { n += 1.0 } }
+                if n >= c.a[0] { return E_LIMIT }
+            }
+            13 => { if !w.sea || !on_net(at.x, at.z) || at.y > NET_Y || at.y + 3.0 < NET_Y { return E_NET } }
+            14 => {
+                // The anchor needs a clear way down to the netting, as wide as itself.
+                let top = at.y + 1.0
+                let low = NET_Y + c.a[0]
+                if !w.sea || !on_net(at.x, at.z) || w.touching(r, rod_hull(v3(at.x, (top + low) * 0.5, at.z), v3(0.0, 1.0, 0.0), c.a[0], fmax(0.05, (top - low) * 0.5)), L_BLOCKS, NOBODY, true) != NOBODY { return E_SPACE }
+            }
             _ => {}
         }
     }
     E_OK
+}
+
+/// Whether any of the boat blocks a solid touches is a hull.
+fn World.near_hull(w: World, r: Rules, h: Hull) -> bool {
+    for p in w.ps {
+        if !p.is_block() || (p.kind != B_HULL && p.kind != B_TRIHULL) { continue }
+        let back = p.q.back()
+        for c in r.cols[body_of(p)] { if h.moved(v3(0.0, 0.0, 0.0).sub(p.p).by(back), back).overlaps(c.hull) { return true } }
+    }
+    false
 }
 
 pub fn Rules.is_plant(r: Rules, item: u32) -> bool {
@@ -284,7 +327,7 @@ pub fn Rules.is_plant(r: Rules, item: u32) -> bool {
 pub fn World.crowded(w: World, r: Rules, kind: u32, who: u64, p: V3, q: Q4, m: u32, skip: u64, drop: u32, mut by: u64) -> u32 {
     let k = kind.to_u64()
     let zero = v3(0.0, 0.0, 0.0)
-    let block = who < 22
+    let block = who < KINDS.to_u64()
     let reverse = false
     for v in r.vols[k] {
         if v.reverse {
@@ -294,7 +337,7 @@ pub fn World.crowded(w: World, r: Rules, kind: u32, who: u64, p: V3, q: Q4, m: u
         let layers = v.layers & ~drop
         if (v.skip >> m) & 1 == 1 || layers & ~L_BODY == 0 { continue }
         let mine = v.hull.moved(p, q)
-        if layers & L_EARTH != 0 && dips(mine) {
+        if layers & L_EARTH != 0 && w.dips(mine) {
             by = EARTH
             return E_SPACE
         }
@@ -401,11 +444,13 @@ pub fn World.sees(w: World, r: Rules, b: Body, h: Hand, at: Aim) -> bool {
     let s = r.socks[h.kind.to_u64()]
     let goals: Vec<V3> = [at.p.add(v3(0.0, 0.1, 0.0))]
     if at.m.to_u64() < s.len() { goals.push(s[at.m.to_u64()].p.by(at.q).add(at.p)) }
+    let held = at.m.to_u64() < s.len() && (s[at.m.to_u64()].ty == J_SNAP || s[at.m.to_u64()].ty == J_PLUG)
     for q in r.sight[h.kind.to_u64()] { goals.push(q.by(at.q).add(at.p)) }
     for g in goals {
         let v = g.sub(b.eye)
         let l = v.len()
-        let hit = w.ray(r, b.eye, v.norm(), l, L_BUILD)
+        // Boat blocks only count when nothing holds the piece by a joint.
+        let hit = w.ray(r, b.eye, v.norm(), l, if held { L_BUILD } else { L_BLOCKS })
         if !hit.ok || hit.idx == at.host || l - hit.t < 0.5 { return true }
     }
     false
@@ -487,6 +532,7 @@ fn World.judge(mut w: World, r: Rules, b: Body, h: Hand, mut at: Aim) -> u32 {
     let i = r.info[h.kind.to_u64()]
     if w.blocked_view(r, b, h.kind, at) { return E_WALLS }
     if at.p.sub(b.eye).len() > i.reach + 1.0 { return E_FAR }
+    for q in r.inside[h.kind.to_u64()] { if !in_station(q.by(at.q).add(at.p)) { return E_SPACE } }
     let by = NOBODY
     let e = w.crowded(r, h.kind, h.who(), at.p, at.q, at.m, NOBODY, 0, mut by)
     at.by = by
@@ -514,7 +560,7 @@ pub fn World.still_good(mut w: World, r: Rules, b: Body, h: Hand, at: Aim) -> bo
 /// Locks, closers, knockers and storage monitors go in a slot on something else.
 fn World.slot_aim(w: World, r: Rules, b: Body, h: Hand) -> Aim {
     let slot = r.info[h.kind.to_u64()].slot - 1
-    let hit = w.ray(r, b.eye, b.dir, 3.0, L_BUILD | L_THING | 1)
+    let hit = w.ray(r, b.eye, b.dir, 3.0, L_BLOCKS | L_THING | 1)
     if !hit.ok { return NO_AIM }
     let o = w.ps[hit.idx]
     if o.is_block() || (r.info[o.kind.to_u64()].accepts >> slot) & 1 == 0 { return NO_AIM }
@@ -550,11 +596,11 @@ pub fn World.aim(mut w: World, r: Rules, b: Body, h: Hand) -> Aim {
     let t = hit.t
     let n = hit.n
     let host = if hit.ok { hit.idx } else { NOBODY }
-    let ground = land_ray(b.eye, b.dir, i.reach)
+    let ground = w.land_ray(b.eye, b.dir, i.reach)
     if ground < t {
         t = ground
         let g = b.eye.add(b.dir.mul(t))
-        n = land_up(g.x, g.z)
+        n = w.land_up(g.x, g.z)
         host = NOBODY
     } else if !hit.ok {
         if !i.far_ok { return NO_AIM }
@@ -568,9 +614,14 @@ pub fn World.aim(mut w: World, r: Rules, b: Body, h: Hand) -> Aim {
         return last
     }
     for m in 0..mine.len() {
-        if !mine[m].male || (mine[m].ty != J_GROUND && mine[m].ty != J_FREE) { continue }
+        if !mine[m].male || (mine[m].ty != J_GROUND && mine[m].ty != J_FREE && mine[m].ty != J_NET) { continue }
         let at = stand(r, h, m, b.eye, dir, p, n)
         at.host = host
+        if mine[m].ty == J_NET && (host != NOBODY || ground >= i.reach || !on_net(p.x, p.z)) {
+            at.err = E_NET
+            last = at
+            continue
+        }
         at.kin = i.parented && host != NOBODY
         if h.shift && h.mode > 0 { w.line_up(r, h, mut at, n) }
         at.err = w.passes(r, h, mut at)
@@ -634,14 +685,14 @@ fn World.line_up(w: World, r: Rules, h: Hand, mut at: Aim, n: V3) {
     let wall = NO_HIT
     wall.t = far
     for a in 0u32..24 {
-        let hit = w.ray(r, feet, heading(a.to_f32() * PI / 12.0), wall.t, L_BUILD)
+        let hit = w.ray(r, feet, heading(a.to_f32() * PI / 12.0), wall.t, L_BLOCKS)
         if hit.ok && std.f32.abs(hit.n.y) < 0.2 && hit.t > 0.0 { wall = hit }
     }
     let up = v3(0.0, 1.0, 0.0)
     if wall.ok {
         // The direction found is only roughly square on; ask again straight at the wall.
         let out = v3(wall.n.x, 0.0, wall.n.z).norm()
-        let hit = w.ray(r, feet, out.mul(-1.0), far, L_BUILD)
+        let hit = w.ray(r, feet, out.mul(-1.0), far, L_BLOCKS)
         if hit.ok {
             at.q = look_q(out, up).mul(euler_q(h.spin(i).sub(i.start))).norm()
             let mid = i.mid.by(at.q)
@@ -673,7 +724,7 @@ fn World.line_up(w: World, r: Rules, h: Hand, mut at: Aim, n: V3) {
     let from = at.p.add(v3(0.0, 0.12, 0.0))
     for e in [1.0f32, -1.0] {
         let d = side.mul(e)
-        let hit = w.ray(r, from, d, i.half.x + WALL_REACH, L_BUILD)
+        let hit = w.ray(r, from, d, i.half.x + WALL_REACH, L_BLOCKS)
         if !hit.ok || std.f32.abs(hit.n.dot(d)) < 0.9 { continue }
         let gap = deep(i, at.q, d) + mid.dot(d) + fmax(g.corner, 0.0) + g.every
         at.p = at.p.add(d.mul(hit.t - gap))

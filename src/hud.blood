@@ -25,7 +25,9 @@ fn dp(x: f32) -> str {
 }
 
 /// Line drawings for the building plan wheel, on a 100 by 100 grid.
-fn kind_icon(k: u32) -> str {
+/// Boat blocks that look like those of a base share their drawings.
+fn kind_icon(kind: u32) -> str {
+    let k = match kind { 24 | 25 | 26 | 27 => kind - 20, 28 | 29 | 30 => kind - 20, 31 => 13, 34 => 15, _ => kind }
     match k {
         0 => "<path class=\"f\" d=\"M8 28 50 47 92 28V73L50 93 8 73z\"/><path d=\"M50 8 92 28V73L50 93 8 73V28zM8 28 50 47 92 28M50 47V93\"/>"
         1 => "<path class=\"f\" d=\"M19 49H81V92H19z\"/><path d=\"M50 9 81 49V92H19V49zM19 49H81\"/>"
@@ -45,6 +47,10 @@ fn kind_icon(k: u32) -> str {
         15 => "<path d=\"M32 14 48 7 78 40 91 46 76 53 48 92 32 85 62 48z\"/>"
         16 => "<path d=\"M24 14V90H44L66 62V22H84V10H66V18H50V28H36V14zM66 62 24 78M66 56 24 62M66 48 24 46M66 40 24 32M66 34 40 20\"/>"
         17 => "<path d=\"M10 28H36L42 18H58L64 10H88L66 26V66L50 88 42 74 28 58zM66 62 46 80M66 56 34 66M66 48 24 50M66 40 16 34M66 34 44 20\"/>"
+        22 => "<path class=\"f\" d=\"M8 34 50 52 92 34 84 64 50 84 16 64z\"/><path d=\"M50 14 92 34 84 64 50 84 16 64 8 34zM8 34 50 52 92 34M50 52V84M12 48 50 67 88 48\"/>"
+        23 => "<path class=\"f\" d=\"M12 54H88L80 74 50 84 20 74z\"/><path d=\"M50 16 88 54 80 74 50 84 20 74 12 54zM12 54H88M16 64H84\"/>"
+        32 => "<path d=\"M14 60 34 55V83L30 88 14 81zM14 60 30 67 34 65M66 48 72 43 88 50V70L66 77zM66 54 88 50M34 76 66 69\"/>"
+        33 => "<path d=\"M14 42V84M86 28V70M14 50 86 36M14 62 86 48M14 74 86 60M8 42H20M80 28H92\"/>"
         18 => "<path class=\"r\" d=\"M8 66 50 26 60 35V27H72V46L92 66\"/><path d=\"M50 48 66 74H34z\"/>"
         _ => "<path class=\"r\" d=\"M8 66 50 26 60 35V27H72V46L92 66\"/>"
     }
@@ -58,6 +64,10 @@ fn act_icon(a: u32) -> str {
         4 => "<path class=\"s\" d=\"M28 8A22 22 0 1 0 46 44L64 40 70 26 58 18 48 24A22 22 0 0 0 28 8zM28 22A8 8 0 1 1 28 38 8 8 0 0 1 28 22zM52 50 68 42 92 82 78 94z\"/>"
         5 => "<path class=\"k\" d=\"M66 22A34 34 0 1 0 83 42\"/><path class=\"s\" d=\"M50 4 82 20 52 38z\"/>"
         6 => "<path class=\"d\" d=\"M44 14H18V86H44M58 14H84V86H58\"/><path class=\"s\" d=\"M47 4H55V96H47z\"/>"
+        20 => "<circle class=\"k\" cx=\"50\" cy=\"50\" r=\"27\"/><path class=\"k\" d=\"M50 8V92M8 50H92M21 21 79 79M79 21 21 79\"/>"
+        21 => "<path class=\"k\" d=\"M50 6 90 28V72L50 94 10 72V28z\"/><path class=\"k\" d=\"M10 28 50 50 90 28M50 50V94\"/>"
+        22 => "<path class=\"k\" d=\"M34 24A34 34 0 1 0 66 24M50 8V46\"/>"
+        23 | 24 => "<path class=\"k\" d=\"M66 22A34 34 0 1 0 83 42\"/><path class=\"s\" d=\"M50 4 82 20 52 38z\"/>"
         _ => "<circle class=\"s\" cx=\"38\" cy=\"66\" r=\"27\"/><path class=\"d\" d=\"M56 42 82 6\"/><path class=\"k2\" d=\"M44 40C48 30 58 36 54 46\"/>"
     }
 }
@@ -86,7 +96,7 @@ pub fn acts_for(p: Piece, r: Rules) -> Vec<u32> {
         o.push(7)
         return o
     }
-    for g in G_WOOD..GRADES { if g > p.grade { o.push(g) } }
+    for g in G_WOOD..GRADES { if g > p.grade && !is_boat(p.kind) { o.push(g) } }
     if r.info[p.kind.to_u64()].turns_after { o.push(5) }
     if mirror_of(p.kind) != p.kind { o.push(6) }
     o.push(7)
@@ -116,14 +126,34 @@ fn wheel(icons: Vec<str>, names: Vec<str>, sel: u64, tip: str, need: str) -> str
     o
 }
 
-pub fn plan_wheel(r: Rules, sel: u32, grade: u32) -> str {
+/// The wheel of `n` blocks that start with `first`.
+pub fn plan_wheel(r: Rules, first: u32, n: u32, sel: u32, grade: u32) -> str {
     let icons: Vec<str> = []
     let names: Vec<str> = []
-    for k in 0..PLAN_KINDS {
+    for k in first..first + n {
         icons.push(kind_icon(k))
         names.push(kind_name(k))
     }
-    wheel(icons, names, sel.to_u64(), kind_tip(sel), cost_text(r.info[sel.to_u64()].cost, grade))
+    let at = first + sel
+    let cost = r.info[at.to_u64()].cost
+    wheel(icons, names, sel.to_u64(), kind_tip(at), if is_boat(at) { boat_cost(cost) } else { cost_text(cost, grade) })
+}
+
+/// The choices for something on a boat.
+pub fn gear_wheel(g: Game, p: Piece) -> str {
+    let icons: Vec<str> = []
+    let names: Vec<str> = []
+    for a in g.acts {
+        icons.push(act_icon(a))
+        names.push(match a { 21 => "Deploy & Edit", 23 => "Rotate sail", 24 => if p.back { "Push forwards" } else { "Push backwards" }, _ => g.gear_word(p) })
+    }
+    if g.acts.len() == 0 { return "" }
+    let at = g.ring_sel % g.acts.len()
+    let tip = match g.acts[at] {
+        20 => if g.trip.steers { "It stays where you leave it" } else { "Turn it left and right to steer" }, 21 => "Put a building station round the boat to change it"
+        23 => "Turn a raised sail to push the other way", 24 => "An engine pushes half as hard backwards", _ => ""
+    }
+    wheel(icons, names, at, tip, "")
 }
 
 pub fn hammer_wheel(r: Rules, p: Piece, acts: Vec<u32>, sel: u64) -> str {
@@ -166,21 +196,23 @@ pub fn belt_html(g: Game) -> str {
 
 // ── The inventory ──────────────────────────────────────────────────────
 
-/// The rifle has a tab of its own after the deployables' tabs.
-const GUN_TAB: u32 = 12
+/// What goes only on boats has the last of the deployables' tabs. The rifle has one of its own after that.
+pub const BOAT_TAB: u32 = 12
+const GUN_TAB: u32 = 13
 
 pub fn Game.label(g: Game, n: u32) -> str { if n == RIFLE { "Assault Rifle with Holosight" } else { g.rules.items[n.to_u64()].name.clone() } }
 
 /// What the inventory is showing: the open tab, or everything that matches the search.
 pub fn Game.shown(g: Game) -> Vec<u32> {
+    let not: u32 = if g.world.sea { 2 } else { 1 }
     let o: Vec<u32> = []
     for n in 0..g.rules.items.len() {
         let i = g.rules.items[n]
         let on = if g.find.len() > 0 { i.name.lower().contains(g.find) } else { i.tab == g.tab }
-        if on { o.push(n.to_u32()) }
+        if on && i.boat != not { o.push(n.to_u32()) }
     }
     let gun = if g.find.len() > 0 { "assault rifle with holosight ak47".contains(g.find) } else { g.tab == GUN_TAB }
-    if gun { o.push(RIFLE) }
+    if gun && !g.world.sea { o.push(RIFLE) }
     o
 }
 
@@ -190,6 +222,13 @@ pub fn tabs_html(g: Game) -> str {
     for line in "${tab_rows()}\nWeapons".split("\n") {
         let name = line.trim()
         if name.len() == 0 { continue }
+        // Tabs with nothing for this yard are left out.
+        let any = n == GUN_TAB && !g.world.sea
+        for i in g.rules.items { if i.tab == n && i.boat != (if g.world.sea { 2 } else { 1 }) { any = true } }
+        if !any {
+            n += 1
+            continue
+        }
         let on = if n == g.tab && g.find.len() == 0 { " class=\"on\"" } else { "" }
         o.push("<button$on data-a=\"tab:$n\">$name</button>")
         n += 1
@@ -215,6 +254,7 @@ pub fn info_html(g: Game) -> str {
         let k = clampf(g.press_t / fmax(0.01, g.rules.info[g.hand().kind.to_u64()].hold), 0.0, 1.0)
         return "<div class=\"hp\"><i style=\"right:${(100.0 - k * 100.0).to_u32()}%\"></i><span>Building</span></div>"
     }
+    if g.trip.steers { return if g.touch { "" } else { "<p class=\"do\"><kbd>A</kbd><kbd>D</kbd> Turn the wheel</p><p class=\"do\"><kbd>Space</kbd> Let go</p><p class=\"do\"><kbd>Hold E</kbd> More</p>" } }
     if !g.hover.ok || g.hover.t > REACH || g.hover.idx >= g.world.ps.len() { return "" }
     let p = g.world.ps[g.hover.idx]
     if p.is_block() {
@@ -225,12 +265,17 @@ pub fn info_html(g: Game) -> str {
     let i = g.rules.items[p.item.to_u64()]
     let o = ""
     if g.slot == 1 { o.push("<h4>${i.name}</h4>") }
+    let word = g.gear_word(p)
+    let more = g.gear_acts(p).len() > 0
     if g.touch {
-        if g.can_pick(p) { o.push("<p class=\"do\">Hold Open to pick up</p>") }
+        if word.len() > 0 { o.push("<p class=\"do\">$word</p>") }
+        if more { o.push("<p class=\"do\">Hold Use for more</p>") } else if g.can_pick(p) { o.push("<p class=\"do\">Hold ${if g.world.sea { "Use" } else { "Open" }} to pick up</p>") }
         return o
     }
-    if i.moves > 0 { o.push("<p class=\"do\"><kbd>E</kbd> ${if p.open { "Close" } else { "Open" }}</p>") }
-    if g.can_pick(p) { o.push("<p class=\"do\"><kbd>Hold E</kbd> Pick up</p>") }
+    if word.len() > 0 { o.push("<p class=\"do\"><kbd>E</kbd> $word</p>") }
+    if more { o.push("<p class=\"do\"><kbd>Hold E</kbd> More</p>") }
+    if i.moves > 0 && g.gear(p) == 0 { o.push("<p class=\"do\"><kbd>E</kbd> ${if p.open { "Close" } else { "Open" }}</p>") }
+    if g.can_pick(p) && !more { o.push("<p class=\"do\"><kbd>Hold E</kbd> Pick up</p>") }
     o
 }
 
@@ -260,35 +305,49 @@ fn key_row(g: Game, name: str, which: u32, code: str) -> str {
     "<div class=\"row\"><span>$name</span><button${if g.asking == which { " class=\"on\"" } else { "" }} data-a=\"ask:$which\">$text</button></div>"
 }
 
-fn touch_help() -> str {
-    let o = "<dl><dt>Left thumb</dt><dd>Move. Push all the way to run</dd><dt>Drag the view</dt><dd>Look around</dd><dt>Wheel</dt><dd>Pick a piece. With the hammer: upgrade, rotate, demolish</dd>"
-    o.push("<dt>Open</dt><dd>Doors and hatches. Hold to pick up</dd><dt>Snap</dt><dd>Lines items up with walls and each other</dd>")
-    o.push("<dt>Inventory</dt><dd>Tap an item to put it on the belt. Tap it on the belt twice to take it off</dd><dt>Noclip</dt><dd>Fly where you look. Jump goes up</dd><dt>Dummy</dt><dd>Puts a target dummy where you look, or takes it away</dd><dt>Aim</dt><dd>Rifle out: looks through the sight</dd></dl>")
+/// How boats go, for the menu.
+fn boat_help(touch: bool) -> str {
+    let e = if touch { "Use" } else { "<kbd>E</kbd>" }
+    let o = "<h2>Boats</h2><dl><dt>1. Build</dt><dd>Start with hulls on the netting. Add a steering wheel and a sail or an engine</dd><dt>2. Finish</dt><dd>$e on the steering wheel</dd>"
+    o.push("<dt>3. Sail</dt><dd>$e on a sail, engine, anchor or the wheel works it. Hold for more</dd><dt>Steer</dt><dd>${if touch { "Left thumb. Jump lets go of the wheel" } else { "<kbd>A</kbd> <kbd>D</kbd> turn the wheel. It stays where you leave it. <kbd>Space</kbd> lets go" }}</dd>")
+    o.push("<dt>Change it</dt><dd>Slow down, hold $e on the wheel and choose Deploy & Edit</dd></dl>")
+    o
+}
+
+fn touch_help(sea: bool) -> str {
+    let o = "<dl><dt>Left thumb</dt><dd>Move. Push all the way to run</dd><dt>Drag the view</dt><dd>Look around</dd><dt>Wheel</dt><dd>Pick a piece. With the hammer: ${if sea { "" } else { "upgrade, " }}rotate, demolish</dd>"
+    o.push("<dt>${if sea { "Use" } else { "Open" }}</dt><dd>Doors and hatches. Hold to pick up</dd><dt>Snap</dt><dd>Lines items up with walls and each other</dd>")
+    o.push("<dt>Inventory</dt><dd>Tap an item to put it on the belt. Tap it on the belt twice to take it off</dd><dt>Noclip</dt><dd>Fly where you look. Jump goes up</dd>${if sea { "" } else { "<dt>Dummy</dt><dd>Puts a target dummy where you look, or takes it away</dd>" }}<dt>Aim</dt><dd>Rifle out: looks through the sight</dd></dl>")
     o
 }
 
 pub fn menu_html(g: Game) -> str {
-    let o = "<div class=\"menu\"><h1>Base Yard</h1><button class=\"go\" data-a=\"play\"${if g.lit { "" } else { " disabled" }}>${if !g.lit { "Loading" } else if g.begun { "Keep building" } else { "Build" }}</button>"
+    let o = "<div class=\"menu\"><h1>Base Yard</h1><button class=\"go\" data-a=\"play\"${if g.lit { "" } else { " disabled" }}>${if !g.lit { "Loading" } else if g.asea() { "Keep sailing" } else if g.begun { "Keep building" } else { "Build" }}</button>"
+    o.push("<div class=\"mode\" role=\"group\" aria-label=\"What to build\">")
+    for i in 0u32..2 { o.push("<button${if g.world.sea == (i == 1) { " class=\"on\" aria-pressed=\"true\"" } else { "" }} data-a=\"mode:$i\">${if i == 0 { "Build bases" } else { "Build boats" }}</button>") }
+    o.push("</div>")
     if !g.begun && !g.touch { o.push("<p class=\"tip\">This will be laggy if graphics acceleration is off in your browser's settings.</p>") }
     o.push("<div class=\"cols\"><section><h2>Controls</h2>")
-    if g.touch { o.push(touch_help()) } else {
-    o.push("<dl><dt><kbd>1</kbd> to <kbd>6</kbd></dt><dd>Plan, hammer, your items, rifle</dd><dt><kbd>Tab</kbd></dt><dd>Inventory</dd><dt>Left click</dt><dd>Place, swing the hammer, shoot</dd><dt>Hold right click</dt><dd>Plan or hammer wheel. Aim the rifle</dd><dt><kbd>R</kbd></dt><dd>Rotate the piece in hand</dd>")
+    if g.touch { o.push(touch_help(g.world.sea)) } else {
+    o.push("<dl><dt><kbd>1</kbd> to <kbd>6</kbd></dt><dd>Plan, hammer, your items${if g.world.sea { "" } else { ", rifle" }}</dd><dt><kbd>Tab</kbd></dt><dd>Inventory</dd><dt>Left click</dt><dd>Place, swing the hammer${if g.world.sea { "" } else { ", shoot" }}</dd><dt>Hold right click</dt><dd>Plan or hammer wheel${if g.world.sea { "" } else { ". Aim the rifle" }}</dd><dt><kbd>R</kbd></dt><dd>Rotate the piece in hand</dd>")
     o.push("<dt><kbd>${key_name(g.demo_key)}</kbd></dt><dd>Demolish what you look at${if g.demo_key == "KeyR" { ", hammer in hand" } else { "" }}</dd>")
-    o.push("<dt><kbd>${key_name(g.snap_key)}</kbd></dt><dd>Snap to walls (hold). With <kbd>R</kbd>, flip stairs</dd><dt><kbd>E</kbd></dt><dd>Open. Hold to pick up</dd><dt><kbd>${key_name(g.fly_key)}</kbd></dt><dd>Noclip</dd><dt><kbd>${key_name(g.dummy_key)}</kbd></dt><dd>Target dummy where you look. Again on a dummy, take it away</dd>")
+    o.push("<dt><kbd>${key_name(g.snap_key)}</kbd></dt><dd>Snap to walls (hold). With <kbd>R</kbd>, flip stairs</dd><dt><kbd>E</kbd></dt><dd>Open. Hold to pick up</dd><dt><kbd>${key_name(g.fly_key)}</kbd></dt><dd>Noclip</dd>")
+    if !g.world.sea { o.push("<dt><kbd>${key_name(g.dummy_key)}</kbd></dt><dd>Target dummy where you look. Again on a dummy, take it away</dd>") }
     o.push("<dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Move. <kbd>Shift</kbd> run, <kbd>Ctrl</kbd> crouch, <kbd>Space</kbd> jump</dd></dl>")
     }
+    if g.world.sea { o.push(boat_help(g.touch)) }
     o.push("</section><section><h2>Settings</h2>")
     if !g.touch {
         o.push(key_row(g, "Noclip key", 1, g.fly_key))
         o.push(key_row(g, "Snapping key", 2, g.snap_key))
         o.push(key_row(g, "Demolish key", 3, g.demo_key))
-        o.push(key_row(g, "Target dummy key", 4, g.dummy_key))
+        if !g.world.sea { o.push(key_row(g, "Target dummy key", 4, g.dummy_key)) }
     }
     if g.note.len() > 0 { o.push("<p class=\"note\">${g.note}</p>") }
     o.push("<div class=\"row\"><span>Snapping</span><div class=\"pick3\">")
     for i in 0u32..3 { o.push("<button${if g.snap == i { " class=\"on\"" } else { "" }} data-a=\"snap:$i\">${match i { 0 => "Off", 1 => "Simple", _ => "Advanced" }}</button>") }
-    o.push("</div></div><div class=\"row\"><span>Build grade</span><div class=\"pick3 pick5\">")
-    for i in 0u32..GRADES { o.push("<button${if g.grade == i { " class=\"on\"" } else { "" }} data-a=\"grade:$i\">${if i == G_METAL { "Metal" } else { grade_name(i) }}</button>") }
+    if !g.world.sea { o.push("</div></div><div class=\"row\"><span>Build grade</span><div class=\"pick3 pick5\">") }
+    for i in 0u32..(if g.world.sea { 0 } else { GRADES }) { o.push("<button${if g.grade == i { " class=\"on\"" } else { "" }} data-a=\"grade:$i\">${if i == G_METAL { "Metal" } else { grade_name(i) }}</button>") }
     o.push("</div></div>")
     if g.touch {
         o.push(slider("Look speed", "swipe", 10, 300, g.swipe))
@@ -305,11 +364,12 @@ pub fn menu_html(g: Game) -> str {
     }
     o.push("</section></div>")
     let any = g.world.ps.len() > 0
+    let it = if g.world.sea { "boat" } else { "base" }
     let again = if g.touch { "Tap" } else { "Click" }
     o.push("<div class=\"files\">")
-    if any { o.push("<button data-a=\"download\">Download base</button>") }
-    o.push("<button${if g.sure == 2 { " class=\"on\"" } else { "" }} title=\"A Base Yard save, or a CopyPaste .json from a building server\" data-a=\"upload\">${if g.sure == 2 { "This replaces your base. $again again to pick a file" } else { "Upload base" }}</button>")
-    if any { o.push("<button class=\"wipe\" data-a=\"wipe\">${if g.sure == 1 { "$again again to remove the whole base" } else { "Remove the whole base" }}</button>") }
+    if any { o.push("<button data-a=\"download\">Download $it</button>") }
+    o.push("<button${if g.sure == 2 { " class=\"on\"" } else { "" }} title=\"${if g.world.sea { "A boat saved here" } else { "A Base Yard save, or a CopyPaste .json from a building server" }}\" data-a=\"upload\">${if g.sure == 2 { "This replaces your $it. $again again to pick a file" } else { "Upload $it" }}</button>")
+    if any { o.push("<button class=\"wipe\" data-a=\"wipe\">${if g.sure == 1 { "$again again to remove the whole $it" } else { "Remove the whole $it" }}</button>") }
     o.push("</div>")
     if g.news.len() > 0 { o.push("<p role=\"status\">${g.news}</p>") }
     o.push("<small>A fan-made practice tool, not made by or linked to Facepunch.</small></div>")

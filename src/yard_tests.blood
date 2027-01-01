@@ -372,7 +372,7 @@ test "a base survives being saved" {
 test "you can walk up steps and stand on a foundation" {
     let r = blocks()
     let w = slab_world(r)
-    let me = Player { p: v3(0.0, 0.7, 0.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, ground: false, tall: 1.8, free: false, rest: 0.0, ladder: false }
+    let me = Player { p: v3(0.0, 0.7, 0.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, ground: false, tall: 1.8, free: false, rest: 0.0, ladder: false, deep: 0.0, swims: false, hoist: 0.0 }
     let still = Wish { x: 0.0, z: 0.0, jump: false, duck: false, run: false }
     for i in 0u32..90 { me.step(w, r, still, 0.0167) }
     assert near(me.p.y, 0.6)
@@ -511,7 +511,7 @@ test "deployables survive being saved" {
 test "noclip goes through walls" {
     let r = blocks()
     let w = room(r)
-    let me = Player { p: v3(0.0, 0.7, 0.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, ground: false, tall: 1.8, free: false, rest: 0.0, ladder: false }
+    let me = Player { p: v3(0.0, 0.7, 0.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, ground: false, tall: 1.8, free: false, rest: 0.0, ladder: false, deep: 0.0, swims: false, hoist: 0.0 }
     let ahead = Wish { x: 0.0, z: 1.0, jump: false, duck: false, run: false }
     for i in 0u32..60 { me.step(w, r, ahead, 0.0167) }
     assert me.p.z < 1.5
@@ -838,7 +838,7 @@ test "aiming puts the reticle in the middle of the view" {
 
 test "the kick climbs, then comes back down" {
     let k = Gun.new()
-    let me = Player { p: v3(0.0, 0.0, 0.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, ground: true, tall: 1.8, free: false, rest: 0.0, ladder: false }
+    let me = Player { p: v3(0.0, 0.0, 0.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, ground: true, tall: 1.8, free: false, rest: 0.0, ladder: false, deep: 0.0, swims: false, hoist: 0.0 }
     k.up = 1.0
     for i in 0u32..5 {
         k.shoot(me.eye(), me.dir(), i)

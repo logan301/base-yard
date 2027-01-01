@@ -1,0 +1,440 @@
+/// A finished boat at sea. Every number and the order of the sums are the game's own, 32 steps a second.
+/// Forces are in newtons, and a boat's own space has its middle at the water line and its bow along z.
+namespace yard
+
+pub const SEA_STEP: f32 = 0.03125
+pub const SAIL_PUSH: f32 = 2500.0
+pub const ENGINE_PUSH: f32 = 10000.0
+/// Engines only manage half of that in reverse.
+const REVERSE: f32 = -0.5
+/// Faster than this nothing pushes any more.
+pub const TOP_SPEED: f32 = 15.0
+const MOST_PUSH: f32 = 13.0
+pub const LIGHTEST: f32 = 1000.0
+const ANCHORED: f32 = 100000.0
+/// How far the wheel turns either way in degrees, and how fast.
+pub const WHEEL_MOST: f32 = 170.0
+pub const WHEEL_SPEED: f32 = 130.0
+/// Waves reach their full height this far from land. Stations stand close to it.
+const SHORE: f32 = 250.0
+const NEAR_SHORE: f32 = 0.05
+
+pub const RIG_SAIL: u32 = 0
+pub const RIG_ENGINE: u32 = 1
+
+/// Something that pushes the boat along. `push` is how hard it does right now.
+@derive(Copy)
+pub struct Rig { pub id: u32, pub sort: u32, pub at: V3, pub dir: V3, pub push: f32, pub back: bool }
+
+pub struct Boat {
+    /// Where its middle and its bow were at the station. Its pieces stay there: `out` takes them to sea.
+    pub c: V3
+    pub r: Q4
+    pub p: V3
+    pub q: Q4
+    pub v: V3
+    pub w: V3
+    /// A step ago, to draw it smoothly in between.
+    pub was_p: V3
+    pub was_q: Q4
+    pub half: V3
+    pub mass: f32
+    /// How readily it turns about each axis, as the three rows of a matrix.
+    pub ease: [V3; 3]
+    spots: Vec<V3>
+    pub drag: [f32; 8]
+    pub rigs: Vec<Rig>
+    pub anchored: bool
+    /// The wheel in degrees, and what the rudder makes of it: 1 is hard to port.
+    pub wheel: f32
+    pub steer: f32
+    /// How much of it is under water, in ninths.
+    pub wet: f32
+    damp: f32
+    look: f32
+    sums: [f32; 4]
+    pub t: f32
+    left: f32
+    /// How far it has come from the station.
+    pub gone: V3
+    rolls: u32
+}
+
+pub fn weight_of(kind: u32) -> f32 { match kind { 23 | 25 | 27 | 31 | 32 | 33 | 34 => 50.0, _ => 100.0 } }
+
+/// Adds the solid between four corners to the sums: its volume, then the squares and products of where it is.
+fn lump(mut m: [f32; 7], a: V3, b: V3, c: V3, d: V3) {
+    let k = std.f32.abs(b.sub(a).cross(c.sub(a)).dot(d.sub(a))) / 6.0
+    let s = a.add(b).add(c).add(d)
+    m[0] += k
+    for v in [a, b, c, d, s] {
+        m[1] += k / 20.0 * v.x * v.x
+        m[2] += k / 20.0 * v.y * v.y
+        m[3] += k / 20.0 * v.z * v.z
+        m[4] += k / 20.0 * v.x * v.y
+        m[5] += k / 20.0 * v.x * v.z
+        m[6] += k / 20.0 * v.y * v.z
+    }
+}
+
+/// The boat standing at the station, ready to sail. `.None` without a steering wheel.
+pub fn World.launch(w: World, r: Rules) -> Option<Boat> {
+    let helm = w.helm(r)
+    if helm == NOBODY { return .None }
+    let q = yaw_q(w.ps[helm].q.yaw())
+    let back = q.back()
+    let lo = v3(9999.0, 9999.0, 9999.0)
+    let hi = v3(-9999.0, -9999.0, -9999.0)
+    let mass: f32 = 0.0
+    for p in w.ps {
+        if !p.is_block() { continue }
+        mass += weight_of(p.kind)
+        let i = r.info[p.kind.to_u64()]
+        for s in [v3(-1.0, -1.0, -1.0), v3(-1.0, -1.0, 1.0), v3(1.0, 1.0, -1.0), v3(1.0, 1.0, 1.0)] {
+            let at = i.mid.add(v3(s.x * i.half.x, s.y * i.half.y, s.z * i.half.z)).by(p.q).add(p.p).by(back)
+            lo = v3(fmin(lo.x, at.x), fmin(lo.y, at.y), fmin(lo.z, at.z))
+            hi = v3(fmax(hi.x, at.x), fmax(hi.y, at.y), fmax(hi.z, at.z))
+        }
+    }
+    let c = lo.add(hi).mul(0.5).by(q)
+    c.y = 0.0
+    let half = hi.sub(lo).mul(0.5)
+    let m: [f32; 7] = [0.0; 7]
+    for p in w.ps {
+        for s in r.cols[body_of(p)] {
+            if s.layer & (L_BOAT | L_THING | 1) == 0 { continue }
+            let low: Vec<V3> = []
+            let top: Vec<V3> = []
+            for i in 0..s.part.n {
+                low.push(s.part.under(i).by(p.q).add(p.p).sub(c).by(back))
+                top.push(s.part.top(i).by(p.q).add(p.p).sub(c).by(back))
+            }
+            for i in 1..s.part.n - 1 {
+                lump(mut m, low[0], low[i], low[i + 1], top[0])
+                lump(mut m, low[i], low[i + 1], top[0], top[i])
+                lump(mut m, low[i + 1], top[0], top[i], top[i + 1])
+            }
+        }
+    }
+    mass = fmax(mass, LIGHTEST)
+    let spots: Vec<V3> = [v3(0.0, 0.0, 0.0)]
+    for s in [v3(1.0, 0.0, 0.0), v3(-1.0, 0.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, 0.0, -1.0), v3(1.0, 0.0, 1.0), v3(-1.0, 0.0, 1.0), v3(1.0, 0.0, -1.0), v3(-1.0, 0.0, -1.0)] { spots.push(v3(s.x * half.x, 0.0, s.z * half.z)) }
+    let b = Boat {
+        c: c, r: q, p: c, q: q, v: v3(0.0, 0.0, 0.0), w: v3(0.0, 0.0, 0.0), was_p: c, was_q: q, half: half, mass: mass
+        ease: turned_by(m, mass), spots: move spots, drag: w.hull_drag(c, back), rigs: [], anchored: false, wheel: 0.0, steer: 0.0, wet: 0.0
+        damp: 1.5, look: 0.0, sums: [0.0; 4], t: 0.0, left: 0.0, gone: v3(0.0, 0.0, 0.0), rolls: 7
+    }
+    b.rig(w, r)
+    .Some(b)
+}
+
+/// The steering wheel. There is never more than one.
+pub fn World.helm(w: World, r: Rules) -> u64 {
+    for i in 0..w.ps.len() { if !w.ps[i].is_block() && r.items[w.ps[i].item.to_u64()].moves == MOVES_HELM { return i } }
+    NOBODY
+}
+
+/// From those sums to how readily the whole turns, by turning its inertia inside out.
+fn turned_by(m: [f32; 7], mass: f32) -> [V3; 3] {
+    let k = mass / fmax(0.001, m[0])
+    let a = v3((m[2] + m[3]) * k, -m[4] * k, -m[5] * k)
+    let b = v3(-m[4] * k, (m[1] + m[3]) * k, -m[6] * k)
+    let c = v3(-m[5] * k, -m[6] * k, (m[1] + m[2]) * k)
+    let x = b.cross(c)
+    let d = 1.0 / a.dot(x)
+    // The same backwards and forwards, so its columns will do for rows.
+    [x.mul(d), c.cross(a).mul(d), a.cross(b).mul(d)]
+}
+
+/// How hard the water holds the hull back along each of eight headings: sixteen feelers are sent at it side by side,
+/// and what counts is how squarely they meet it.
+fn World.hull_drag(w: World, c: V3, back: Q4) -> [f32; 8] {
+    let feet: Vec<Vec<V3>> = []
+    let lo = v3(0.0, 0.0, 0.0)
+    let hi = lo
+    for p in w.ps {
+        if !p.is_block() || (p.kind != B_HULL && p.kind != B_TRIHULL) { continue }
+        let tri = p.kind == B_TRIHULL
+        let half = if tri { v3(1.5433, 1.556, 1.3053) } else { v3(1.4, 1.4, 1.4) }
+        let mid = if tri { v3(0.0, -1.455, 1.3178) } else { v3(0.0, -1.4, 0.0) }
+        let q = back.mul(p.q)
+        let at = p.p.sub(c).by(back)
+        if feet.len() == 0 {
+            // The first hull only counts for its size, set round its own origin. The game does the same.
+            lo = at.sub(half)
+            hi = at.add(half)
+        } else {
+            for i in 0u32..8 {
+                let s = v3(if i & 1 == 0 { -half.x } else { half.x }, if i & 2 == 0 { -half.y } else { half.y }, if i & 4 == 0 { -half.z } else { half.z })
+                let e = mid.add(s).by(q).add(at)
+                lo = v3(fmin(lo.x, e.x), fmin(lo.y, e.y), fmin(lo.z, e.z))
+                hi = v3(fmax(hi.x, e.x), fmax(hi.y, e.y), fmax(hi.z, e.z))
+            }
+        }
+        let part = boat_parts(p.kind)[0]
+        let ring: Vec<V3> = []
+        for i in 0..part.n { ring.push(part.foot(i).by(q).add(v3(at.x, 0.0, at.z))) }
+        feet.push(move ring)
+    }
+    let mid = lo.add(hi).mul(0.5)
+    let half = hi.sub(lo).mul(0.5)
+    let far = fmax(half.x, fmax(half.y, half.z)) * 3.0
+    let o: [f32; 8] = [0.0; 8]
+    for j in 0u64..8 {
+        let out = heading(j.to_f32() * PI / 4.0)
+        let from = v3(mid.x, 0.0, mid.z).add(out.mul(std.f32.abs(out.x) * half.x + std.f32.abs(out.z) * half.z + 5.0))
+        let side = v3(0.0, 1.0, 0.0).cross(out.mul(-1.0))
+        let wide = std.f32.abs(side.x) * half.x + std.f32.abs(side.z) * half.z
+        let step = wide * 2.0 / 16.0
+        let sum: f32 = 0.0
+        for i in 0u32..16 {
+            let s = from.add(side.mul(i.to_f32() * step - wide))
+            let best = far
+            let meets: f32 = 0.0
+            for f in feet { feel(f, s, out, step * 0.5, mut best, mut meets) }
+            sum += meets * step
+        }
+        o[j] = 0.65 + (2.2 - 0.65) * std.f32.pow(clampf((sum - 5.0) / 45.0, 0.0, 1.0), 0.4)
+    }
+    o
+}
+
+/// One feeler, a ball of radius `r` sent from `s` against `out`, and the outline of one hull. Gives how squarely they meet.
+fn feel(ring: Vec<V3>, s: V3, out: V3, r: f32, mut best: f32, mut meets: f32) {
+    let n = ring.len()
+    let mid = v3(0.0, 0.0, 0.0)
+    for p in ring { mid = mid.add(p.mul(1.0 / n.to_f32())) }
+    for i in 0..n {
+        let a = ring[i]
+        let e = ring[(i + 1) % n].sub(a)
+        let m = v3(e.z, 0.0, -e.x).norm()
+        if m.dot(mid.sub(a)) > 0.0 { m = m.mul(-1.0) }
+        let k = m.dot(out)
+        if k > 0.0001 {
+            let t = s.sub(a).dot(m) / k - r / k
+            let u = s.sub(out.mul(t)).sub(a).dot(e) / e.dot(e)
+            if t >= 0.0 && t < best && u >= 0.0 && u <= 1.0 {
+                best = t
+                meets = k
+            }
+        }
+        // Round the corner.
+        let d = s.sub(a)
+        let along = d.dot(out)
+        let off = d.dot(d) - along * along
+        if off < r * r {
+            let t = along - std.f32.sqrt(r * r - off)
+            if t >= 0.0 && t < best {
+                best = t
+                meets = s.sub(out.mul(t)).sub(a).mul(1.0 / r).dot(out)
+            }
+        }
+    }
+}
+
+/// Looks up the sails and engines again, after one was turned or switched.
+pub fn Boat.rig(mut b: Boat, w: World, r: Rules) {
+    b.rigs.clear()
+    b.anchored = false
+    b.look = 0.0
+    let back = b.r.back()
+    for p in w.ps {
+        if p.is_block() { continue }
+        let m = r.items[p.item.to_u64()].moves
+        if m == MOVES_ANCHOR && p.open && p.swing >= 1.0 { b.anchored = true }
+        if m != MOVES_SAIL && m != MOVES_ENGINE { continue }
+        // Forces act a metre above its foot.
+        b.rigs.push(Rig {
+            id: p.id, sort: if m == MOVES_SAIL { RIG_SAIL } else { RIG_ENGINE }, at: v3(0.0, 1.0, 0.0).by(p.q).add(p.p).sub(b.c).by(back)
+            dir: v3(0.0, 0.0, 1.0).by(p.q).by(back), push: if m == MOVES_SAIL { if p.back { 0.0 } else { SAIL_PUSH * p.swing } } else if p.open { ENGINE_PUSH } else { 0.0 }, back: p.back
+        })
+    }
+}
+
+pub fn Boat.push(b: Boat) -> f32 {
+    let s: f32 = 0.0
+    for r in b.rigs { s += r.push }
+    s
+}
+
+/// How much of the waves' height is left this far out.
+pub fn Boat.big(b: Boat) -> f32 { clampf(b.gone.len() / SHORE, NEAR_SHORE, 1.0) }
+
+pub fn Boat.flipped(b: Boat) -> bool { v3(0.0, 1.0, 0.0).by(b.q).y <= 0.175 }
+
+/// Smooth chance between 0 and 1, for the little bobbing the game adds.
+fn bobs(x: f32) -> f32 {
+    let i = std.f32.floor(x)
+    let f = x - i
+    let a = (dice(i.to_u32()) * 2.0 - 1.0) * f
+    let b = (dice(i.to_u32() + 1) * 2.0 - 1.0) * (f - 1.0)
+    let k = f * f * f * (f * (f * 6.0 - 15.0) + 10.0)
+    clampf(0.5 + a + (b - a) * k, 0.0, 1.0)
+}
+
+/// What it takes to turn the boat to `want` without overshooting: the game's controller, as a turn in radians a second a second.
+fn Boat.right(mut b: Boat, want: Q4, kp: f32, ki: f32, kd: f32) -> V3 {
+    let r = want.mul(b.q.back())
+    if r.w < 0.0 { r = Q4 { x: -r.x, y: -r.y, z: -r.z, w: -r.w } }
+    let miss = [-r.x, -r.y, -r.z, 1.0 - r.w]
+    let d = Q4 { x: b.w.x, y: b.w.y, z: b.w.z, w: 0.0 }.mul(r)
+    let rate = [d.x, d.y, d.z, d.w]
+    let u: [f32; 4] = [0.0; 4]
+    for i in 0u64..4 {
+        b.sums[i] = clampf(b.sums[i] + miss[i] * SEA_STEP, -1000.0 / ki, 1000.0 / ki)
+        u[i] = clampf(kp * miss[i] + ki * b.sums[i] + kd * rate[i] / SEA_STEP, -1000.0, 1000.0)
+    }
+    // Only the part of it that is a turn counts.
+    let c = [-r.x, -r.y, -r.z, r.w]
+    let m = [
+        [c[0] * c[0] + c[1] * c[1] + c[2] * c[2], c[0] * r.w + c[1] * c[2] + c[2] * r.y, c[0] * r.z + c[1] * r.w + c[2] * c[0], c[0] * c[1] + c[1] * r.x + c[2] * r.w]
+        [r.w * c[0] + c[2] * c[1] + r.y * c[2], r.w * r.w + c[2] * c[2] + r.y * r.y, r.w * r.z + c[2] * r.w + r.y * c[0], r.w * c[1] + c[2] * r.x + r.y * r.w]
+        [r.z * c[0] + r.w * c[1] + c[0] * c[2], r.z * r.w + r.w * c[2] + c[0] * r.y, r.z * r.z + r.w * r.w + c[0] * c[0], r.z * c[1] + r.w * r.x + c[0] * r.w]
+        [c[1] * c[0] + r.x * c[1] + r.w * c[2], c[1] * r.w + r.x * c[2] + r.w * r.y, c[1] * r.z + r.x * r.w + r.w * c[0], c[1] * c[1] + r.x * r.x + r.w * r.w]
+    ]
+    let o: [f32; 4] = [0.0; 4]
+    for i in 0u64..4 { o[i] = -2.0 * (m[i][0] * u[3] + m[i][1] * u[0] + m[i][2] * u[1] + m[i][3] * u[2]) }
+    let t = Q4 { x: o[1], y: o[2], z: o[3], w: o[0] }.mul(r.back())
+    v3(t.x, t.y, t.z)
+}
+
+/// The water's own grip on the boat along the way it is moving.
+fn Boat.grip(b: Boat) -> f32 {
+    if b.anchored || b.push() <= 0.0 { return 1.5 }
+    let f = v3(0.0, 0.0, 1.0).by(b.q)
+    let u = v3(0.0, 1.0, 0.0).by(b.q)
+    let l = b.v.len()
+    if l < 0.00001 { return b.drag[0] }
+    let turn = std.f32.acos(clampf(f.dot(b.v) / l, -1.0, 1.0)) * 4.0 / PI
+    if u.dot(f.cross(b.v)) < 0.0 { turn = 8.0 - turn }
+    let i = std.f32.floor(turn).to_u64()
+    b.drag[i % 8] + (b.drag[(i + 1) % 8] - b.drag[i % 8]) * (turn - i.to_f32())
+}
+
+/// One step of the game's clock.
+pub fn Boat.step(mut b: Boat) {
+    let up = v3(0.0, 1.0, 0.0)
+    b.was_p = b.p
+    b.was_q = b.q
+    b.t += SEA_STEP
+    let mass = if b.anchored { ANCHORED } else { b.mass }
+    // Newtons and newton metres, then the same already divided by the boat's weight.
+    let f = v3(0.0, 0.0, 0.0)
+    let m = f
+    let pull = v3(0.0, -9.81, 0.0)
+    let spin = f
+    let big = b.big()
+    let under: f32 = 0.0
+    for i in 0..b.spots.len() {
+        let arm = b.spots[i].by(b.q)
+        let at = b.p.add(arm)
+        let deep = sea_at(at.x, at.z, b.t, big) - at.y
+        if deep <= 0.0 { continue }
+        under += 1.0
+        let lift = up.mul(2.74 * mass * clampf(deep / 0.75, 0.0, 1.0) * (1.0 + bobs(dice(i.to_u32() + 40) * 20.0 + b.t) * 0.2))
+        f = f.add(lift)
+        m = m.add(arm.cross(lift))
+    }
+    b.wet = under / 9.0
+    let ahead = v3(0.0, 0.0, 1.0).by(b.q)
+    let fast = b.v.len() > TOP_SPEED
+    let on = (b.push() > 0.0 && !b.anchored) || std.f32.abs(b.steer) >= 0.02
+    if on && !b.anchored {
+        let reversing = false
+        if !fast && b.wet > 0.5 {
+            let go = v3(0.0, 0.0, 0.0)
+            let twist = go
+            for r in b.rigs {
+                if r.push <= 0.0 { continue }
+                let arm = r.at.by(b.q).mul(if r.sort == RIG_SAIL { 0.1 } else { 0.05 })
+                let way = r.dir.by(b.q).mul(r.push)
+                if r.sort == RIG_ENGINE {
+                    // Engines swing with the wheel, and those ahead of the middle swing the other way.
+                    let a = rad(b.steer * 30.0) * (if arm.dot(ahead) > 0.0 { -1.0 } else { 1.0 })
+                    way = ahead.turn(a).mul(r.push * (if r.back { REVERSE } else { 1.0 }))
+                }
+                go = go.add(way)
+                twist = twist.add(arm.cross(way))
+            }
+            let all = go.len()
+            if all > 0.1 {
+                let k = if all / b.mass > MOST_PUSH { b.mass * MOST_PUSH / all } else { 1.0 }
+                go = go.mul(k)
+                twist = twist.mul(k * k)
+                f = f.add(go)
+                if go.dot(ahead) <= 0.0 { reversing = true }
+            }
+            m = m.add(twist)
+        }
+        if std.f32.abs(b.steer) >= 0.02 {
+            let k = clampf(b.v.dot(ahead) / TOP_SPEED, 0.6, 1.0)
+            if b.v.dot(b.v) < 0.1 { k = 0.3 }
+            spin = spin.add(up.by(b.q).mul((if reversing { 1.0 } else { -1.0 }) * b.steer * 0.1 * k * 3.0))
+        }
+    }
+    if !on { b.steer = 0.0 }
+    if on && b.wet >= 0.5 {
+        // The boat is helped to follow the waves: three points on the water under it say how it should lie.
+        let yaw = ahead.bearing()
+        let e: Vec<V3> = []
+        for s in [v3(0.0, 0.0, b.half.z), v3(b.half.x, 0.0, -b.half.z), v3(-b.half.x, 0.0, -b.half.z)] {
+            let at = s.turn(yaw).add(b.p)
+            at.y = sea_at(at.x, at.z, b.t, big)
+            e.push(at)
+        }
+        let level = (e[0].y + e[1].y + e[2].y) / 3.0
+        if b.p.y > level - 0.75 && b.p.y < level + 0.5 { pull.y += (level - b.p.y) * 10.0 - b.v.y * 5.0 }
+        if b.p.y > level + 0.5 { spin = spin.add(b.right(yaw_q(yaw), 10.0, 0.01, 0.1)) } else if b.p.y > level - 0.75 {
+            let n = e[1].sub(e[0]).cross(e[2].sub(e[0]))
+            let t = b.right(look_q(n.cross(e[2].sub(e[1])), n), 5.0, 0.01, 0.1)
+            spin = spin.add(v3(t.x, 0.0, t.z))
+        }
+    }
+    b.look -= SEA_STEP
+    if b.look <= 0.0 {
+        b.rolls += 1
+        b.look = 0.5 + dice(b.rolls)
+        b.damp = b.grip()
+    }
+    if fast { b.v = b.v.norm().mul(TOP_SPEED) }
+    b.v = b.v.add(pull.add(f.mul(1.0 / mass)).mul(SEA_STEP)).mul(fmax(0.0, 1.0 - b.damp * SEA_STEP))
+    let own = m.by(b.q.back()).mul(b.mass / mass)
+    spin = spin.add(v3(b.ease[0].dot(own), b.ease[1].dot(own), b.ease[2].dot(own)).by(b.q))
+    b.w = b.w.add(spin.mul(SEA_STEP)).mul(1.0 - SEA_STEP)
+    let turn = b.w.len()
+    if turn > 7.0 { b.w = b.w.mul(7.0 / turn) }
+    b.p = b.p.add(b.v.mul(SEA_STEP))
+    b.gone = b.gone.add(v3(b.v.x, 0.0, b.v.z).mul(SEA_STEP))
+    let a = b.w.len() * SEA_STEP * 0.5
+    if a > 0.000001 {
+        let x = b.w.norm().mul(std.f32.sin(a))
+        b.q = Q4 { x: x.x, y: x.y, z: x.z, w: std.f32.cos(a) }.mul(b.q).norm()
+    }
+}
+
+/// Lets time pass. The sea repeats, so a boat that leaves one end of it comes back in at the other and nobody can tell.
+pub fn Boat.sail(mut b: Boat, dt: f32) {
+    b.left += dt
+    while b.left >= SEA_STEP {
+        b.left -= SEA_STEP
+        b.step()
+    }
+    if b.t >= SEA_LOOP * 20.0 { b.t -= SEA_LOOP * 20.0 }
+    for s in [-SEA_TILE, SEA_TILE] {
+        if b.p.x * s > SEA_TILE * SEA_TILE * 0.5 {
+            b.p.x -= s
+            b.was_p.x -= s
+        }
+        if b.p.z * s > SEA_TILE * SEA_TILE * 0.5 {
+            b.p.z -= s
+            b.was_p.z -= s
+        }
+    }
+}
+
+/// Where the boat is between two steps, as a way to take anything from the station out to sea: turn by `q`, then move by `p`.
+pub fn Boat.out(b: Boat) -> Swing {
+    let k = clampf(b.left / SEA_STEP, 0.0, 1.0)
+    let q = sway(b.was_q, b.q, k).mul(b.r.back()).norm()
+    Swing { p: b.was_p.add(b.p.sub(b.was_p).mul(k)).sub(b.c.by(q)), q: q }
+}

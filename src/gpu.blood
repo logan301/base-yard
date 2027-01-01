@@ -9,6 +9,8 @@ pub extern service Host {
     /// 1 once a program can be used. Using it earlier would freeze the whole page until it is.
     fn ready(id: u32) -> u32 = "h_ready"
     fn grain(b: [u8]) = "h_grain"
+    /// Where hulls stand, for the water: one byte a cell, `w` cells to a row.
+    fn deck(w: u32, b: [u8]) = "h_deck"
     fn mesh(id: u32, v: [f32]) = "h_mesh"
     fn inst(slot: u32, v: [f32]) = "h_inst"
     fn pass(target: u32) = "h_pass"
@@ -39,19 +41,22 @@ pub const P_SHADOW: u32 = 0
 pub const P_MAIN: u32 = 1
 pub const P_SKY: u32 = 2
 pub const P_RANGE: u32 = 3
+pub const P_SEA: u32 = 4
 
-// Meshes after the building pieces, which take SHAPES * GRADES slots: 0 to 274.
-pub const X_LAND: u32 = 275
-pub const X_TREE: u32 = 276
-pub const X_ROCK: u32 = 277
-pub const X_GRASS: u32 = 278
-pub const X_PLAN: u32 = 279
-pub const X_HAMMER: u32 = 280
-pub const X_DUMMY: u32 = 281
-pub const X_RIFLE: u32 = 282
-pub const X_GLASS: u32 = 283
-pub const X_FLASH: u32 = 284
-pub const X_MARK: u32 = 285
+// Meshes after the building pieces, which take SHAPES * GRADES slots: 0 to 339.
+pub const X_LAND: u32 = 350
+pub const X_TREE: u32 = 351
+pub const X_ROCK: u32 = 352
+pub const X_GRASS: u32 = 353
+pub const X_PLAN: u32 = 354
+pub const X_HAMMER: u32 = 355
+pub const X_DUMMY: u32 = 356
+pub const X_RIFLE: u32 = 357
+pub const X_GLASS: u32 = 358
+pub const X_FLASH: u32 = 359
+pub const X_MARK: u32 = 360
+pub const X_SEA: u32 = 361
+pub const X_STATION: u32 = 362
 
 pub fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s) }
 
@@ -219,8 +224,9 @@ pub fn boot_gpu() needs { Host } {
     Host.prog(P_MAIN, bytes(main_vs()), bytes(main_fs()))
     Host.prog(P_SKY, bytes(sky_vs()), bytes(sky_fs()))
     Host.prog(P_RANGE, bytes(main_vs()), bytes(range_fs()))
+    Host.prog(P_SEA, bytes(sea_vs()), bytes(sea_fs()))
     Host.grain(grain())
-    for s in 0..SHAPES { for g in 0..GRADES { Host.mesh(s * GRADES + g, piece_mesh(s, g)) } }
+    for s in 0..SHAPES { for g in 0..GRADES { if s < F_BOAT || g == G_WOOD { Host.mesh(s * GRADES + g, piece_mesh(s, g)) } } }
     Host.mesh(X_LAND, land_mesh())
     Host.mesh(X_TREE, tree_mesh())
     Host.mesh(X_ROCK, rock_mesh())
@@ -232,9 +238,12 @@ pub fn boot_gpu() needs { Host } {
     Host.mesh(X_GLASS, glass_mesh())
     Host.mesh(X_FLASH, flash_mesh())
     Host.mesh(X_MARK, mark_mesh())
+    Host.mesh(X_SEA, sea_mesh())
+    Host.mesh(X_STATION, station_mesh())
     let one: Vec<f32> = []
     push_inst(mut one, v3(0.0, 0.0, 0.0), 0.0, STILL, 1.0, 0.0, 0.0, 0.0)
     Host.inst(X_LAND, one)
+    Host.inst(X_SEA, one)
     Host.inst(X_PLAN, one)
     Host.inst(X_HAMMER, one)
     for i in [X_RIFLE, X_GLASS, X_FLASH] { Host.inst(i, one) }

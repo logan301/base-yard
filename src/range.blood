@@ -126,7 +126,7 @@ pub fn Dummy.hit(k: Dummy, o: V3, d: V3, far: f32, mut head: bool) -> f32 {
 
 /// How high the floor or the ground is under a point.
 pub fn floor_under(w: World, r: Rules, p: V3) -> f32 {
-    let low = land(p.x, p.z)
+    let low = w.land(p.x, p.z)
     let h = w.ray(r, p, v3(0.0, -1.0, 0.0), fmax(0.0, p.y - low), SOLID)
     if h.ok { p.y - h.t } else { low }
 }
@@ -134,10 +134,10 @@ pub fn floor_under(w: World, r: Rules, p: V3) -> f32 {
 /// Where a dummy goes when this is looked at: on the floor there, or at the foot of a wall.
 pub fn dummy_spot(w: World, r: Rules, o: V3, d: V3, far: f32, mut at: V3) -> bool {
     let h = w.ray(r, o, d, far, SOLID)
-    let g = land_ray(o, d, far)
+    let g = w.land_ray(o, d, far)
     if g < h.t {
         at = o.add(d.mul(g))
-        at.y = land(at.x, at.z)
+        at.y = w.land(at.x, at.z)
         return true
     }
     if !h.ok { return false }
@@ -282,7 +282,7 @@ pub fn Gun.fly(mut k: Gun, w: World, r: Rules, ds: Vec<Dummy>, dt: f32) -> u32 {
         let far = speed * dt
         let h = w.ray(r, b.p, d, far, SOLID)
         let best = if h.ok { h.t } else { far }
-        let g = land_ray(b.p, d, far)
+        let g = w.land_ray(b.p, d, far)
         let ground = g < best
         if ground { best = g }
         let who: u32 = 0
@@ -300,7 +300,7 @@ pub fn Gun.fly(mut k: Gun, w: World, r: Rules, ds: Vec<Dummy>, dt: f32) -> u32 {
         if who > 0 {
             got = if head { HIT_HEAD } else if got == HIT_HEAD { HIT_HEAD } else { HIT_BODY }
             k.mark(Mark { p: p.sub(d.mul(0.006)), n: d.mul(-1.0), on: who, doll: true })
-        } else if ground { k.mark(Mark { p: p, n: land_up(p.x, p.z), on: 0, doll: false }) } else if h.ok {
+        } else if ground { k.mark(Mark { p: p, n: w.land_up(p.x, p.z), on: 0, doll: false }) } else if h.ok {
             let o = w.ps[h.idx]
             // Doors swing, so holes in them would be left hanging in the air.
             if o.is_block() || r.items[o.item.to_u64()].moves == 0 { k.mark(Mark { p: p, n: h.n, on: o.id, doll: false }) }
@@ -332,6 +332,7 @@ pub fn read_dummies(s: str) -> Vec<Dummy> {
 
 /// The dummy key: puts one where you look, or takes away the one you look at.
 fn Game.dummy(mut g: Game) needs { Host } {
+    if g.world.sea { return }
     let o = g.me.eye()
     let d = g.me.dir()
     let far = g.world.ray(g.rules, o, d, 100.0, SOLID).t

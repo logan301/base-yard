@@ -41,10 +41,10 @@
   // ── WebGL ────────────────────────────────────────────────────────────────────────────────────
   const SHADE = 2048;
   const PIC = 192;
-  let quiet, progs, meshes, slots, vaos, blank, shadeFbo, picFbo, cur;
+  let quiet, progs, meshes, slots, vaos, blank, shadeFbo, picFbo, cur, deck;
   const resetGl = () => {
     quiet = gl.getExtension('KHR_parallel_shader_compile');
-    progs = []; meshes = []; slots = []; vaos = new Map();
+    progs = []; meshes = []; slots = []; vaos = new Map(); deck = null;
     blank = gl.createVertexArray();
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -139,6 +139,8 @@
       g.u = gl.getUniformLocation(g.p, 'u');
       const grain = gl.getUniformLocation(g.p, 'grain');
       if (grain) { gl.useProgram(g.p); gl.uniform1i(grain, 1); }
+      const hulls = gl.getUniformLocation(g.p, 'deck');
+      if (hulls) { gl.useProgram(g.p); gl.uniform1i(hulls, 2); }
       g.done = true;
       return 1;
     },
@@ -148,6 +150,16 @@
       gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 256, 256);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(mem(), p >>> 0, n >>> 0));
       for (const k of ['MIN_FILTER', 'MAG_FILTER']) gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl.NEAREST);
+      gl.activeTexture(gl.TEXTURE0);
+    },
+    h_deck: (w, p, n) => {
+      gl.activeTexture(gl.TEXTURE2);
+      if (!deck) {
+        gl.bindTexture(gl.TEXTURE_2D, deck = gl.createTexture());
+        for (const [k, v] of [['MIN_FILTER', 'LINEAR'], ['MAG_FILTER', 'LINEAR'], ['WRAP_S', 'CLAMP_TO_EDGE'], ['WRAP_T', 'CLAMP_TO_EDGE']]) gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[v]);
+      }
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, (n >>> 0) / w, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(mem(), p >>> 0, n >>> 0));
       gl.activeTexture(gl.TEXTURE0);
     },
     h_mesh: (id, p, n) => {
@@ -219,7 +231,7 @@
   ex.__wasm_call_ctors?.();
   resetGl();
   game = call('by_boot');
-  for (const ks of [['set3', 'set2'], ['base3', 'base2'], ['belt4', 'belt3'], ['dummies']]) { const k = ks.find(get); if (k) call('by_load', game, k, get(k)); }
+  for (const ks of [['set3', 'set2'], ['base3', 'base2'], ['belt4', 'belt3'], ['dummies'], ['boat1'], ['boatbelt1'], ['mode']]) { const k = ks.find(get); if (k) call('by_load', game, k, get(k)); }
 
   view.addEventListener('webglcontextlost', (e) => e.preventDefault());
   view.addEventListener('webglcontextrestored', () => { resetGl(); call('by_regpu', game); });

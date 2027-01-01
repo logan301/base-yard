@@ -28,7 +28,22 @@ pub const K_ROOF: u32 = 19
 pub const PLAN_KINDS: u32 = 20
 pub const K_STAIRU2: u32 = 20
 pub const K_STAIRL2: u32 = 21
-pub const KINDS: u32 = 22
+/// Kinds from here up are for boats, in the order of the boat wheel.
+pub const B_HULL: u32 = 22
+pub const B_TRIHULL: u32 = 23
+pub const B_FLOOR: u32 = 24
+pub const B_TRIFLOOR: u32 = 25
+pub const B_FRAME: u32 = 26
+pub const B_TRIFRAME: u32 = 27
+pub const B_WALL: u32 = 28
+pub const B_DOORWAY: u32 = 29
+pub const B_WINDOW: u32 = 30
+pub const B_LOW: u32 = 31
+pub const B_CANNON: u32 = 32
+pub const B_BARRIER: u32 = 33
+pub const B_STAIRS: u32 = 34
+pub const BOAT_KINDS: u32 = 13
+pub const KINDS: u32 = 35
 
 // Shapes some pieces change into: a ramp standing on a floor, and walls under the side of a roof.
 pub const F_RAMPLOW: u32 = 22
@@ -61,7 +76,9 @@ pub const T_INL: u32 = 47
 pub const T_INR: u32 = 48
 pub const T_INFAR: u32 = 49
 /// The ridge caps of a filler come this far after it: 4 on for a square roof, 5 for a triangle.
-pub const SHAPES: u32 = 55
+/// Boat blocks are drawn as the shapes after that, one each.
+pub const F_BOAT: u32 = 55
+pub const SHAPES: u32 = 68
 
 pub const G_TWIG: u32 = 0
 pub const G_WOOD: u32 = 1
@@ -158,8 +175,15 @@ pub fn fmin(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
 pub fn fmax(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
 pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 { fmax(lo, fmin(hi, x)) }
 
+pub fn is_boat(k: u32) -> bool { k >= B_HULL && k < KINDS }
+
+/// The shape a new block has.
+pub fn form_of(k: u32) -> u32 { if is_boat(k) { k - B_HULL + F_BOAT } else { k } }
+
 pub fn kind_name(k: u32) -> str {
     match k {
+        22 => "Square Hull", 23 => "Triangle Hull", 24 => "Floor", 25 => "Floor Triangle", 26 => "Floor Frame", 27 => "Floor Triangle Frame"
+        28 => "Wall", 29 => "Doorway", 30 => "Window", 31 => "Low Wall", 32 => "Low Cannon Wall", 33 => "Low Wall Barrier", 34 => "Stairs L Shape"
         0 => "Foundation", 1 => "Triangle Foundation", 2 => "Steps", 3 => "Ramp", 4 => "Floor", 5 => "Floor Triangle"
         6 => "Floor Frame", 7 => "Floor Triangle Frame", 8 => "Wall", 9 => "Doorway", 10 => "Window", 11 => "Wall Frame"
         12 => "Half Wall", 13 => "Low Wall", 14 | 20 => "U Shaped Stairs", 15 | 21 => "Stairs L Shape"
@@ -169,6 +193,16 @@ pub fn kind_name(k: u32) -> str {
 
 pub fn kind_tip(k: u32) -> str {
     match k {
+        22 | 23 => "Keeps your boat afloat. Every boat starts with one"
+        24 | 25 => "A second deck, or a roof over the first one"
+        26 | 27 => "A floor with a hole for hatches and ladders"
+        28 => "Closes off a cabin"
+        29 => "A way in, with room for a door"
+        30 => "An opening to look or shoot through"
+        31 => "Stops you from walking off the deck"
+        32 => "A low wall with a gap for a cannon"
+        33 => "A railing of ropes and planks"
+        34 => "Stairs up to the next deck"
         0 | 1 => "Every house needs a foundation"
         2 => "Attaches to foundations or stands on floors, to get from one level to another"
         3 => "A ramp for your vehicle needs"
@@ -199,6 +233,9 @@ pub fn cost_text(factor: f32, g: u32) -> str {
     let n = (full * factor + 0.999).to_u32()
     "$n x $what"
 }
+
+/// The same for a boat block.
+pub fn boat_cost(factor: f32) -> str { "${(300.0 * factor + 0.999).to_u32()} x Wood, ${(15.0 * factor + 0.999).to_u32()} x Low Grade Fuel" }
 
 pub fn is_found(k: u32) -> bool { k == K_FOUND || k == K_TRIFOUND }
 

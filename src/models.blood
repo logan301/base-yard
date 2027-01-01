@@ -37,13 +37,23 @@ pub fn finish_of(paint: f32) -> u32 { if paint < PAINT { 0 } else { ((paint - PA
 pub fn moves_of(shape: str) -> u32 {
     match shape {
         "door_wood" | "door_metal" | "door_top" => 1, "ddoor" | "ddoor_bar" => 2, "garage" => 3, "hatch" | "hatch3" => 4
-        "hgate" => 5, "cellgate" => 6, "fencegate" => 7, "shutter" => 8, "railgate" => 9, _ => 0
+        "hgate" => 5, "cellgate" => 6, "fencegate" => 7, "shutter" => 8, "railgate" => 9, "sail" => MOVES_SAIL, "boatengine" => MOVES_ENGINE, "helm" => MOVES_HELM, "anchor" => MOVES_ANCHOR, "boatramp" => MOVES_RAMP, _ => 0
     }
 }
 
+// What works only at sea. Open is a sail let down, an engine running and an anchor in the water.
+pub const MOVES_SAIL: u32 = 20
+pub const MOVES_ENGINE: u32 = 21
+pub const MOVES_HELM: u32 = 22
+pub const MOVES_ANCHOR: u32 = 23
+/// A boat's ramp is a door in three parts that folds up against the hull.
+pub const MOVES_RAMP: u32 = 24
+/// How many meshes an item can have: the still part and what moves.
+pub const LEAVES: u32 = 4
+
 /// How long opening and closing take, from the game's own animations.
 pub fn move_time(moves: u32, open: bool) -> f32 {
-    match moves { 1 | 2 => if open { 2.5 } else { 1.33 }, 3 => if open { 4.0 } else { 3.5 }, 4 => if open { 1.17 } else { 0.83 }, 5 => 6.3, 8 => 1.33, _ => if open { 1.17 } else { 0.83 } }
+    match moves { 1 | 2 => if open { 2.5 } else { 1.33 }, 3 => if open { 4.0 } else { 3.5 }, 4 => if open { 1.17 } else { 0.83 }, 5 => 6.3, 8 => 1.33, 20 => 2.5, 23 => 3.0, 24 => if open { 2.47 } else { 2.17 }, _ => if open { 1.17 } else { 0.83 } }
 }
 
 /// Where a leaf has swung to: turn by `q`, then move by `p`. Hinges and angles are the game's.
@@ -85,10 +95,32 @@ pub fn leaf_swing(moves: u32, leaf: u32, t: f32) -> Swing {
             at = v3(-1.5, 0.0, 0.0)
             turn.y = 95.0
         }
+        // The wheel goes round with how far it is turned, -1 to 1.
+        22 => {
+            at = v3(0.0, 0.89, 0.0)
+            turn.z = -WHEEL_MOST
+        }
+        23 => return Swing { p: v3(0.0, if one { -3.57 * t } else { 0.0 }, 0.0), q: STILL },
+        24 => {
+            // Each part hangs on the one before. They are drawn let down.
+            let o = Swing { p: at, q: STILL }
+            for i in 0..leaf {
+                let h = match i { 0 => v3(0.0, 0.229, 0.113), 1 => v3(0.0, 0.243, 3.328), _ => v3(0.0, 0.292, 6.109) }
+                let q = euler_q(v3((match i { 0 => -85.0, 1 => -170.0, _ => -179.0 }) * (1.0 - t), 0.0, 0.0))
+                o.p = h.sub(h.by(q)).by(o.q).add(o.p)
+                o.q = o.q.mul(q)
+            }
+            return o
+        }
         _ => {}
     }
     let q = euler_q(turn.mul(t))
     Swing { p: at.sub(at.by(q)), q: q }
+}
+
+/// How far a leaf is drawn up towards its top edge. The tens say what it is: a garage door, a sail, or an anchor's rope, which runs out.
+pub fn leaf_roll(moves: u32, leaf: u32, t: f32) -> f32 {
+    match moves { 3 => if leaf > 0 { t } else { 0.0 }, 20 => if leaf == 1 { 10.0 + 0.7 * (1.0 - t) } else { 0.0 }, 23 => if leaf == 2 { 20.0 + t } else { 0.0 }, _ => 0.0 }
 }
 
 fn recipe(shape: str) -> str {
@@ -126,6 +158,7 @@ fn bits_of(it: Item, i: Info) -> Vec<Bit> {
             "~" => solid = !solid,
             "@1" => leaf = 1,
             "@2" => leaf = 2,
+            "@3" => leaf = 3,
             _ => {
                 if w.len() < 8 { continue }
                 let op: u32 = match w[0] { "x" => 1, "y" => 2, "z" => 3, "o" => 4, "n" => 5, "k" => 6, "L" => 7, _ => 0 }

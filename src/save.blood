@@ -52,7 +52,8 @@ pub fn encode_base(w: World, r: Rules) -> str {
 
 /// A base as a text file to keep: a line for people, then the code.
 pub fn base_file(w: World, r: Rules) -> str {
-    "Base Yard save. To keep building, open the menu at https://logan301.github.io/base-yard/ and choose Upload base.\n${encode_base(w, r)}\n"
+    let how = if w.sea { "Build boats, then Upload boat" } else { "Upload base" }
+    "Base Yard save. To keep building, open the menu at https://logan301.github.io/base-yard/ and choose $how.\n${encode_base(w, r)}\n"
 }
 
 /// The base in such a file: its last line that isn't blank. `.None` if there isn't one.
@@ -65,6 +66,12 @@ pub fn read_base_file(text: str, r: Rules) -> Option<Vec<Piece>> {
     let .Some(ps) = decode_base(code, r) else { return .None }
     if ps.len() == 0 { return .None }
     .Some(ps)
+}
+
+/// Whether these pieces belong in the yard for boats, or in the one for bases.
+pub fn boats_only(ps: Vec<Piece>, sea: bool, r: Rules) -> bool {
+    for p in ps { if if p.is_block() { is_boat(p.kind) != sea } else { r.items[p.item.to_u64()].boat == (if sea { 2 } else { 1 }) } { return false } }
+    true
 }
 
 /// Reads a code back. Anything that is not a sane base gives `.None`; items it does not know are left out.
@@ -88,7 +95,8 @@ pub fn decode_base(code: str, r: Rules) -> Option<Vec<Piece>> {
             if n == BLOCK { return .None }
             let x = thing(r, n, p, q.norm())
             let f = b[at + 1].to_u32()
-            x.open = f & 1 == 1
+            // Boats are saved as they stand at the station, where nothing of them runs.
+            x.open = f & 1 == 1 && (r.items[n.to_u64()].moves < MOVES_SAIL || r.items[n.to_u64()].moves > MOVES_ANCHOR)
             x.swing = if x.open { 1.0 } else { 0.0 }
             x.kin = f & 2 == 2
             x.leaf = f / 4

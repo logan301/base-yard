@@ -1,0 +1,222 @@
+/// The sea, and the building station that floats on it. Waves are a stand-in for the game's: the same spread of
+/// sizes, directions and speeds in clear weather, added up from a few dozen plain waves instead of read from a file.
+namespace yard
+
+/// The waves repeat over a square this wide, and in time, as the game's do.
+pub const SEA_TILE: f32 = 780.0
+pub const SEA_LOOP: f32 = 18.0
+pub const WAVES: u64 = 32
+/// How high each of them is, and how far it drags the water back and forth against that.
+pub const WAVE_AMP: f32 = 0.03404
+const CHOP: f32 = 0.75
+
+/// Turns across the tile along x and z, turns in one loop, and where in its turn it starts.
+const WAVE: [[f32; 4]; 32] = [
+    [7.0, 3.0, 3.0, 0.404], [-10.0, -1.0, 3.0, 0.2], [-12.0, -6.0, 3.0, 0.179], [7.0, -13.0, 4.0, 0.248]
+    [-13.0, 8.0, 4.0, 0.76], [-17.0, 5.0, 4.0, 0.251], [-17.0, 9.0, 4.0, 0.383], [-13.0, -16.0, 4.0, 0.684]
+    [-21.0, 2.0, 4.0, 0.539], [23.0, -6.0, 4.0, 0.938], [-22.0, -10.0, 4.0, 0.489], [-13.0, -23.0, 5.0, 0.422]
+    [-27.0, -3.0, 5.0, 0.613], [-29.0, -5.0, 5.0, 0.217], [31.0, 1.0, 5.0, 0.902], [-33.0, 0.0, 5.0, 0.374]
+    [-34.0, -8.0, 5.0, 0.388], [36.0, -7.0, 5.0, 0.682], [-28.0, -26.0, 5.0, 0.152], [37.0, 15.0, 6.0, 0.661]
+    [-41.0, 2.0, 6.0, 0.85], [38.0, -19.0, 6.0, 0.339], [40.0, 20.0, 6.0, 0.947], [-40.0, 23.0, 6.0, 0.529]
+    [46.0, 15.0, 6.0, 0.774], [33.0, -37.0, 6.0, 0.469], [-52.0, 5.0, 6.0, 0.403], [-17.0, 51.0, 6.0, 0.269]
+    [53.0, -12.0, 6.0, 0.008], [-56.0, 14.0, 7.0, 0.204], [-48.0, -36.0, 7.0, 0.99], [59.0, -22.0, 7.0, 0.534]
+]
+
+/// How far the water that rests at a spot has been moved by the waves. `big` is how much of their height is left:
+/// near land they die down.
+fn shifted(x: f32, z: f32, t: f32, big: f32) -> V3 {
+    let o = v3(0.0, 0.0, 0.0)
+    for w in WAVE {
+        let turn = (w[0] * x + w[1] * z) / SEA_TILE - w[2] * t / SEA_LOOP + w[3]
+        let a = (turn - std.f32.floor(turn)) * 2.0 * PI
+        let s = std.f32.sin(a) * CHOP / std.f32.sqrt(w[0] * w[0] + w[1] * w[1])
+        o.x -= w[0] * s
+        o.z -= w[1] * s
+        o.y += std.f32.cos(a)
+    }
+    o.mul(WAVE_AMP * big)
+}
+
+/// How high the water stands over a point. The point is not where that water rests, so look for it, as the game does.
+pub fn sea_at(x: f32, z: f32, t: f32, big: f32) -> f32 {
+    let d = v3(0.0, 0.0, 0.0)
+    for i in 0u32..3 { d = shifted(x - d.x, z - d.z, t, big) }
+    shifted(x - d.x, z - d.z, t, big).y
+}
+
+/// The same waves as numbers for the water shader.
+pub fn waves_glsl() -> str {
+    let s = "#define WAVE_AMP "
+    std.text.push_f32(mut s, WAVE_AMP, 5)
+    s.push("\nconst vec4 WV[32]=vec4[](")
+    for i in 0..WAVES {
+        if i > 0 { s.push(",") }
+        s.push("vec4(${WAVE[i][0].to_i32()}.,${WAVE[i][1].to_i32()}.,${WAVE[i][2].to_i32()}.,")
+        std.text.push_f32(mut s, WAVE[i][3], 3)
+        s.push(")")
+    }
+    s.push(");\n")
+    s
+}
+
+// ── The building station ─────────────────────────────────────────────────
+
+/// The station stands this far above the water, and hulls are built with their decks level with it.
+const STATION_Y: f32 = 0.57
+pub const DECK_Y: f32 = 0.5
+/// The netting hulls are built on, and that you can stand on.
+pub const NET_Y: f32 = -0.13
+pub const STAND_Y: f32 = 0.536
+pub const SEA_FLOOR: f32 = -40.0
+pub const BOAT_BLOCKS: u64 = 180
+pub const BOAT_THINGS: u64 = 120
+
+pub fn on_net(x: f32, z: f32) -> bool { std.f32.abs(x) <= 8.75 && std.f32.abs(z + 18.0) <= 16.25 }
+
+pub fn on_stand(x: f32, z: f32) -> bool { std.f32.abs(x + 0.0231) <= 1.5675 && std.f32.abs(z - 0.1085) <= 1.5317 }
+
+/// How high you stand at the station, and how deep the sea is round it.
+pub fn net_at(x: f32, z: f32) -> f32 { if on_stand(x, z) { STAND_Y } else if on_net(x, z) { NET_Y } else { SEA_FLOOR } }
+
+/// Everything on a boat has to fit in here.
+pub fn in_station(p: V3) -> bool {
+    std.f32.abs(p.x) <= 9.0 && std.f32.abs(p.y - STATION_Y - 2.2) <= 5.25 && std.f32.abs(p.z + 18.14) <= 16.5
+}
+
+// ── What you see of it ───────────────────────────────────────────────────
+
+const RINGS: u32 = 84
+const SPOKES: u32 = 144
+
+/// The water round the eye: rings that lie close together near you and far apart towards the horizon.
+pub fn sea_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    let at: Vec<f32> = [0.0]
+    for i in 0..RINGS { at.push(0.5 * std.f32.pow(900.0, i.to_f32() / (RINGS - 1).to_f32())) }
+    for i in 0..RINGS.to_u64() {
+        for j in 0..SPOKES {
+            let a = heading(j.to_f32() * 2.0 * PI / SPOKES.to_f32())
+            let b = heading((j + 1).to_f32() * 2.0 * PI / SPOKES.to_f32())
+            for p in [a.mul(at[i]), a.mul(at[i + 1]), b.mul(at[i + 1]), a.mul(at[i]), b.mul(at[i + 1]), b.mul(at[i])] { push_vertex(mut o, p, v3(0.0, 1.0, 0.0), 0.0) }
+        }
+    }
+    o
+}
+
+/// The platform, and the netting held up by floats.
+pub fn station_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    let deck = M_PLANKS
+    let dark = paint_of("w4a3322")
+    let rope = paint_of("fb59a6c")
+    let drum = paint_of("m8a4a2c")
+    let float = paint_of("pc8702a")
+    let up = v3(0.0, 1.0, 0.0)
+    for i in 0u32..8 {
+        let x = -1.5906 + i.to_f32() * 0.392
+        push_box(mut o, x + 0.01, 0.45, -1.4232, x + 0.382, STAND_Y, 1.6402, deck)
+    }
+    for z in [-1.3f32, 0.11, 1.52] { push_box(mut o, -1.55, 0.28, z - 0.08, 1.5, 0.45, z + 0.08, dark) }
+    for x in [-1.1f32, 1.05] { for z in [-0.75f32, 0.95] { push_box(mut o, x - 0.42, -0.35, z - 0.6, x + 0.42, 0.28, z + 0.6, drum) } }
+    for x in [-1.5f32, 1.45] { for z in [-1.33f32, 1.55] { push_box(mut o, x - 0.07, -0.3, z - 0.07, x + 0.07, 1.35, z + 0.07, dark) } }
+    for x in [-1.5f32, 1.45] { for y in [0.95f32, 1.28] { push_beam(mut o, v3(x, y, -1.33), v3(x, y, 1.55), up, 0.05, 0.05, rope) } }
+    // The netting.
+    for i in 0u32..15 {
+        let x = -8.75 + i.to_f32() * 1.25
+        push_beam(mut o, v3(x, NET_Y, -1.75), v3(x, NET_Y, -34.25), up, 0.05, 0.04, rope)
+    }
+    for i in 0u32..27 {
+        let z = -1.75 - i.to_f32() * 1.25
+        push_beam(mut o, v3(-8.75, NET_Y, z), v3(8.75, NET_Y, z), up, 0.05, 0.04, rope)
+    }
+    for i in 0u32..14 {
+        let z = -2.4 - i.to_f32() * 2.4
+        for x in [-9.0f32, 9.0] { push_box(mut o, x - 0.2, -0.22, z - 0.34, x + 0.2, 0.18, z + 0.34, float) }
+    }
+    for i in 0u32..8 {
+        let x = -7.9 + i.to_f32() * 2.257
+        push_box(mut o, x - 0.34, -0.22, -34.7, x + 0.34, 0.18, -34.3, float)
+        if std.f32.abs(x) > 2.2 { push_box(mut o, x - 0.34, -0.22, -1.7, x + 0.34, 0.18, -1.3, float) }
+    }
+    for x in [-9.0f32, 9.0] { for z in [-34.5f32, -1.5] { push_box(mut o, x - 0.09, -0.4, z - 0.09, x + 0.09, 1.6, z + 0.09, dark) } }
+    o
+}
+
+/// A map of where hulls stand, seen from above, so that the water can be left out there.
+pub const DECK_W: u64 = 80
+pub const DECK_H: u64 = 148
+const DECK_CELL: f32 = 0.25
+pub fn World.deck_map(w: World) -> Vec<u8> {
+    let o = Vec.filled<u8>(DECK_W * DECK_H, 0)
+    for p in w.ps {
+        if !p.is_block() || (p.kind != B_HULL && p.kind != B_TRIHULL) { continue }
+        let part = boat_parts(p.kind)[0]
+        let x0 = clampf((p.p.x - 3.2 + 10.0) / DECK_CELL, 0.0, 79.0).to_u64()
+        let z0 = clampf((p.p.z - 3.2 + 36.5) / DECK_CELL, 0.0, 147.0).to_u64()
+        for j in z0..z0 + 27 { for i in x0..x0 + 27 {
+            if i >= DECK_W || j >= DECK_H { continue }
+            let at = v3((i.to_f32() + 0.5) * DECK_CELL - 10.0, 0.0, (j.to_f32() + 0.5) * DECK_CELL - 36.5).sub(v3(p.p.x, 0.0, p.p.z)).by(p.q.back())
+            let gap: f32 = -99.0
+            for k in 0..part.n { gap = fmax(gap, at.sub(part.foot(k)).dot(part.side(k))) }
+            let v = (clampf(0.5 - gap / 0.5, 0.0, 1.0) * 255.0).to_u8()
+            if v > o[j * DECK_W + i] { o[j * DECK_W + i] = v }
+        } }
+    }
+    o
+}
+
+pub fn sea_vs() -> str {
+    glsl([waves_glsl(), """
+    layout(location=0) in vec3 p;
+    out vec3 wp; out vec3 wn; out float crest;
+    void main(){
+      vec2 q=p.xz+EYE.xz;float far=length(p.xz);
+      // Too far off for the mesh to follow them, the waves lie down.
+      float big=u[18].x*(1.-smoothstep(70.,230.,far))*WAVE_AMP,k=6.2831853/780.;
+      vec3 d=vec3(0.);vec2 s=vec2(0.);
+      for(int i=0;i<32;i++){
+        vec4 w=WV[i];float a=6.2831853*fract(dot(w.xy,q)/780.-w.z*u[18].y/18.+w.w),l=length(w.xy);
+        d+=vec3(-w.x/l*.75*sin(a),cos(a),-w.y/l*.75*sin(a));s-=w.xy*k*sin(a);}
+      wp=vec3(q.x+d.x*big,d.y*big,q.y+d.z*big);wn=normalize(vec3(-s.x*big,1.,-s.y*big));crest=d.y*big;
+      gl_Position=mat4(u[0],u[1],u[2],u[3])*vec4(wp,1.);
+    }
+    """])
+}
+
+pub fn sea_fs() -> str {
+    glsl([glsl_noise(), """
+    in vec3 wp; in vec3 wn; in float crest; out vec4 o;
+    uniform sampler2D deck;
+    vec3 spin(vec3 v,vec4 k){return v+2.*cross(k.xyz,cross(k.xyz,v)+k.w*v);}
+    vec2 ripple(vec2 p){float a=ns(p),e=.35;return vec2(a-ns(p+vec2(e,0.)),a-ns(p+vec2(0.,e)))/e;}
+    void main(){
+      vec3 at=spin(wp-u[10].xyz,u[19]);
+      vec2 m=vec2((at.x+10.)/20.,(at.z+36.5)/37.);
+      float in_hull=m.x>0.&&m.y>0.&&m.x<1.&&m.y<1.?texture(deck,m).r:0.;
+      if(in_hull>.5)discard;
+      vec3 V=EYE-wp;float far=length(V);V/=far;
+      vec2 t=vec2(u[18].y*.55,u[18].y*.31);
+      vec2 r=ripple(wp.xz*.55+t)*.09+ripple(wp.zx*1.7-t*1.9)*.10+ripple(wp.xz*4.3+t.yx*3.1)*.06*smoothstep(40.,8.,far);
+      vec3 N=normalize(wn+vec3(r.x,0.,r.y)*mix(1.,.35,smoothstep(20.,200.,far)));
+      bool under=u[11].y>.5;
+      if(under)N=-N;
+      float c=max(dot(N,V),0.),f=.02+.98*pow(1.-c,5.);
+      vec3 R=reflect(-V,N);R.y=abs(R.y)+.02;
+      // Light that has been through the water comes back green, most of all out of the crests.
+      float sun=max(dot(N,SUN),0.);
+      vec3 body=vec3(.010,.048,.058)+vec3(.012,.060,.052)*sun+vec3(.02,.11,.09)*clamp(crest*1.1+.18,0.,1.)*pow(max(dot(-V,SUN)*.5+.5,0.),2.);
+      vec3 col=mix(body,skyc(normalize(R)),f*.9);
+      col+=vec3(1.9,1.5,1.)*pow(max(dot(normalize(R),SUN),0.),260.)*1.6;
+      // Foam where the water meets the hull, and a little on the highest crests.
+      float n=ns(wp.xz*3.+t*2.)*.6+ns(wp.xz*8.-t*3.)*.4;
+      float foam=smoothstep(.02,.48,in_hull)*smoothstep(.34,.62,n)*.8+smoothstep(.34,.62,crest+n*.18-.05)*smoothstep(.5,.75,n)*.5;
+      col=mix(col,vec3(.72,.78,.78)*(.45+sun*.6),clamp(foam,0.,.85));
+      float see=mix(.66,1.,max(f,smoothstep(4.,45.,far)));
+      if(under){col=mix(vec3(.03,.16,.17),skyc(vec3(0.,1.,0.))*.5,.35*c);see=.9;
+        float g=1.-exp(-far*.10);col=mix(col,vec3(.012,.085,.095),g);o=vec4(tone(col),see);return;}
+      float g=1.-exp(-pow(far*.0060,1.6));
+      vec3 dir=-V;dir.y=max(dir.y,.02);
+      o=vec4(tone(mix(col,skyc(normalize(dir)),g)),max(see,foam));
+    }
+    """])
+}

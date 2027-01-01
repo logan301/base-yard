@@ -77,6 +77,8 @@ test "sweep: every deployable has a place to go" {
     let hosts: Vec<u32> = []
     let bad = ""
     for n in 0..r.items.len() {
+        // What goes only on boats is tried in the boat tests.
+        if r.items[n].boat == 1 { continue }
         let err: u32 = 0
         let a = try_all(mut w, r, n.to_u32(), looks, mut err)
         if a.show { hosts.push(n.to_u32()) } else { left.push(n.to_u32()) }

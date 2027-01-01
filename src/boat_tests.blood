@@ -1,0 +1,327 @@
+/// Checks that boats go together, and sail, the way they do in the game.
+namespace yard
+
+fn at_sea() -> World {
+    let w = World.new()
+    w.sea = true
+    w
+}
+
+const BOAT_KIT: [str; 7] = ["steeringwheel.boat", "sail", "smallengine", "anchor", "cannon", "plank", "small_ramp"]
+fn boat_rules() -> Rules {
+    let c: Vec<str> = []
+    for k in BOAT_KIT { c.push(k.clone()) }
+    c.push("box.wooden")
+    c.push("furnace")
+    c.push("cupboard.tool")
+    Rules.only(c)
+}
+
+/// What placing says when aimed from `eye` at `at`.
+fn says(mut w: World, r: Rules, h: Hand, eye: V3, at: V3) -> u32 {
+    let a = w.aim(r, body(eye, at), h)
+    if a.show { a.err } else { E_NOTHING }
+}
+
+/// A raft of `long` by `wide` hulls with its bow towards -z, a hull's width away from the platform.
+fn raft(r: Rules, wide: u32, long: u32) -> World {
+    let w = at_sea()
+    for i in 0..wide { for j in 0..long { let _ = w.add(piece(B_HULL, G_WOOD, v3(i.to_f32() * 3.0, DECK_Y, -6.0 - j.to_f32() * 3.0), PI), r) } }
+    let _ = w.settle(r)
+    w
+}
+
+fn stow(mut w: World, r: Rules, code: str, x: f32, z: f32, yaw: f32) -> u64 { w.add(thing(r, item(r, code).item, v3(x, DECK_Y + 0.1, z), yaw_q(yaw)), r) }
+
+test "boat: the first hull goes on the netting, deck half a metre up" {
+    let r = boat_rules()
+    let w = at_sea()
+    let eye = v3(0.0, 2.04, -1.2)
+    let a = w.aim(r, body(eye, v3(0.0, NET_Y, -3.7)), block(B_HULL))
+    assert a.show
+    assert a.err == E_OK
+    assert near(a.p.y, 0.5)
+    assert near(a.p.z, -3.7)
+    // Its corners would hang over the edge.
+    assert says(mut w, r, block(B_HULL), eye, v3(0.0, NET_Y, -2.9)) != E_OK
+    // Nothing else can start a boat.
+    assert says(mut w, r, block(B_FLOOR), eye, v3(0.0, NET_Y, -3.7)) != E_OK
+    assert says(mut w, r, block(B_WALL), eye, v3(0.0, NET_Y, -3.7)) != E_OK
+}
+
+test "boat: hulls, walls, floors and stairs join up" {
+    let r = boat_rules()
+    let w = raft(r, 1, 1)
+    let eye = v3(0.0, 2.1, -6.0)
+    let h = put(mut w, r, B_HULL, eye, v3(0.0, 0.55, -7.6))
+    assert h != NOBODY
+    assert near(w.ps[h].p.z, -9.0)
+    let t = put(mut w, r, B_TRIHULL, v3(0.0, 2.1, -9.0), v3(0.0, 0.55, -10.6))
+    assert t != NOBODY
+    let wall = put(mut w, r, B_WALL, eye, v3(1.5, 1.2, -6.0))
+    assert wall != NOBODY
+    assert near(w.ps[wall].p.y, 0.5)
+    let low = put(mut w, r, B_LOW, eye, v3(-1.5, 1.0, -6.0))
+    assert low != NOBODY
+    let roof = put(mut w, r, B_FLOOR, eye, v3(1.3, 3.5, -6.0))
+    assert roof != NOBODY
+    assert near(w.ps[roof].p.y, 3.5)
+    let w = raft(r, 1, 1)
+    assert put(mut w, r, B_STAIRS, v3(0.0, 2.1, -3.4), v3(0.0, 0.6, -5.5)) != NOBODY
+}
+
+test "boat: no higher than five metres, and no wider than the station" {
+    let r = boat_rules()
+    let w = raft(r, 1, 1)
+    let _ = w.add(piece(B_WALL, G_WOOD, v3(1.5, 0.5, -6.0), 0.0), r)
+    let _ = w.add(piece(B_WALL, G_WOOD, v3(1.5, 3.5, -6.0), 0.0), r)
+    let _ = w.settle(r)
+    assert w.ps.len() == 3
+    assert says(mut w, r, block(B_WALL), v3(-1.0, 6.5, -6.0), v3(1.5, 6.9, -6.0)) != E_OK
+    let w = at_sea()
+    let _ = w.add(piece(B_HULL, G_WOOD, v3(6.9, 0.5, -6.0), 0.0), r)
+    assert says(mut w, r, block(B_HULL), v3(6.9, 2.1, -6.0), v3(8.5, 0.55, -6.0)) != E_OK
+}
+
+test "boat: what belongs on a boat goes on its hull" {
+    let r = boat_rules()
+    for c in BOAT_KIT {
+        let w = raft(r, 3, 3)
+        let done = false
+        let errs = "$c "
+        for e in [v3(3.0, 2.1, -9.0), v3(3.0, 2.1, -6.4), v3(0.0, 2.1, -9.0)] {
+            for t in [v3(3.0, 0.6, -11.0), v3(3.0, 0.6, -4.6), v3(-1.4, 0.6, -9.0), v3(-1.6, 0.5, -9.0), v3(3.0, 0.6, -7.0), v3(-1.45, 0.6, -9.3), v3(3.0, 0.6, -4.45)] {
+                for n in 0u32..4 {
+                    let h = item(r, c)
+                    h.turns = n
+                    let s = says(mut w, r, h, e, t)
+                    if s == E_OK { done = true } else { errs.push("$s ") }
+                }
+            }
+        }
+        if !done { assert errs == "" }
+    }
+}
+
+test "boat: one wheel, and ten sails" {
+    let r = boat_rules()
+    let w = raft(r, 3, 3)
+    let eye = v3(3.0, 2.1, -9.0)
+    let at = v3(3.0, 0.6, -11.0)
+    assert set(mut w, r, item(r, "steeringwheel.boat"), eye, at) != NOBODY
+    assert says(mut w, r, item(r, "steeringwheel.boat"), eye, v3(3.0, 0.6, -7.0)) == E_LIMIT
+}
+
+test "boat: no boat on land" {
+    let r = boat_rules()
+    let w = slab_world(r)
+    let eye = v3(0.0, 2.1, 0.0)
+    assert says(mut w, r, block(B_WALL), eye, v3(1.5, 1.2, 0.0)) != E_OK
+    assert says(mut w, r, item(r, "sail"), eye, v3(0.0, 0.5, 0.9)) != E_OK
+}
+
+/// A square raft with a wheel facing the bow and the engines and sails asked for, let go at sea with everything running.
+fn voyage(r: Rules, wide: u32, long: u32, engines: u32, sails: u32) -> Option<Boat> {
+    let w = raft(r, wide, long)
+    let far = -6.0 - (long - 1).to_f32() * 3.0
+    let mid = (wide - 1).to_f32() * 1.5
+    let _ = stow(mut w, r, "steeringwheel.boat", mid, (far - 6.0) * 0.5, PI)
+    for i in 0..engines {
+        let e = stow(mut w, r, "smallengine", mid + (i.to_f32() - (engines - 1).to_f32() * 0.5) * 1.2, -5.2, PI)
+        w.ps[e].open = true
+    }
+    for i in 0..sails {
+        let e = stow(mut w, r, "sail", mid + (i.to_f32() - (sails - 1).to_f32() * 0.5) * 3.0, far, PI)
+        w.ps[e].open = true
+        w.ps[e].swing = 1.0
+    }
+    w.launch(r)
+}
+
+fn Boat.run(mut b: Boat, secs: f32) { for i in 0..(secs / SEA_STEP).to_u32() { b.step() } }
+fn close_to(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) < by }
+fn say(f: f32) -> str {
+    let s = ""
+    std.text.push_f32(mut s, f, 3)
+    s
+}
+
+test "boat: it is put together around its middle, the way the wheel faces" {
+    let r = boat_rules()
+    let .Some(b) = voyage(r, 2, 3, 0, 1) else {
+        assert "no wheel" == ""
+        return
+    }
+    assert near(b.c.x, 1.5)
+    assert near(b.c.z, -9.0)
+    assert near(b.c.y, 0.0)
+    assert near(b.half.x, 2.9)
+    assert near(b.half.z, 4.4)
+    assert near(b.mass, 1000.0)
+    assert v3(0.0, 0.0, 1.0).by(b.q).z < -0.999
+}
+
+test "boat: it floats with its deck just above the water" {
+    let r = boat_rules()
+    let .Some(b) = voyage(r, 3, 3, 0, 0) else {
+        assert "no wheel" == ""
+        return
+    }
+    b.run(30.0)
+    // Nothing running: lift from nine points balances the weight.
+    assert close_to(b.p.y, -0.27, 0.05)
+    assert b.wet > 0.99
+    assert !b.flipped()
+    assert v3(0.0, 1.0, 0.0).by(b.q).y > 0.999
+}
+
+test "boat: how fast sails and engines push it" {
+    let r = boat_rules()
+    let .Some(b) = voyage(r, 2, 3, 0, 1) else {
+        assert "no wheel" == ""
+        return
+    }
+    b.run(40.0)
+    let v = v3(b.v.x, 0.0, b.v.z).len()
+    // Push over weight is balanced by the water's grip.
+    assert close_to(v, 2.5 * (1.0 - b.drag[0] * SEA_STEP) / b.drag[0], 0.12)
+    assert b.v.z < 0.0
+    // An engine pushes four times as hard as a sail, and half as hard backwards.
+    let .Some(b) = voyage(r, 2, 3, 1, 0) else {
+        assert "no wheel" == ""
+        return
+    }
+    b.run(40.0)
+    let v = v3(b.v.x, 0.0, b.v.z).len()
+    assert close_to(v, 10.0 * (1.0 - b.drag[0] * SEA_STEP) / b.drag[0], 0.4)
+    b.rigs[0].back = true
+    b.run(40.0)
+    assert b.v.z > 0.0
+    assert close_to(b.v.z, 5.0 * (1.0 - b.drag[4] * SEA_STEP) / b.drag[4], 0.4)
+}
+
+test "boat: nothing goes faster than fifteen metres a second for long" {
+    let r = boat_rules()
+    let .Some(b) = voyage(r, 2, 4, 3, 2) else {
+        assert "no wheel" == ""
+        return
+    }
+    b.run(60.0)
+    assert v3(b.v.x, 0.0, b.v.z).len() < 15.7
+    assert v3(b.v.x, 0.0, b.v.z).len() > 10.0
+    assert !b.flipped()
+}
+
+test "boat: the wheel turns it the way you would expect" {
+    let r = boat_rules()
+    for side in [-1.0f32, 1.0] {
+        let .Some(b) = voyage(r, 2, 3, 1, 0) else {
+            assert "no wheel" == ""
+            return
+        }
+        b.run(10.0)
+        b.steer = -side
+        b.run(2.0)
+        // Seen from above, right is clockwise.
+        assert b.w.y * side > 0.1
+        assert b.w.y * side < 0.9
+        b.steer = 0.0
+        b.run(6.0)
+        assert std.f32.abs(b.w.y) < 0.05
+    }
+}
+
+test "boat: an anchor holds it" {
+    let r = boat_rules()
+    let .Some(b) = voyage(r, 2, 3, 2, 0) else {
+        assert "no wheel" == ""
+        return
+    }
+    b.run(20.0)
+    b.anchored = true
+    b.run(20.0)
+    assert v3(b.v.x, 0.0, b.v.z).len() < 0.1
+    assert b.p.y > -0.5
+}
+
+test "boat: waves far out rock it, without sinking it" {
+    let r = boat_rules()
+    let .Some(b) = voyage(r, 2, 3, 1, 1) else {
+        assert "no wheel" == ""
+        return
+    }
+    b.gone = v3(400.0, 0.0, 0.0)
+    let tip: f32 = 1.0
+    let low: f32 = 0.0
+    for i in 0u32..3200 {
+        b.step()
+        tip = fmin(tip, v3(0.0, 1.0, 0.0).by(b.q).y)
+        low = fmin(low, b.p.y)
+    }
+    assert tip < 0.9999
+    assert tip > 0.95
+    assert low > -1.3
+}
+
+test "boat: a wide hull is held back more than a narrow one" {
+    let r = boat_rules()
+    let .Some(b) = voyage(r, 1, 4, 1, 0) else {
+        assert "no wheel" == ""
+        return
+    }
+    // Sideways on is worse than bow on.
+    assert b.drag[2] > b.drag[0]
+    assert b.drag[0] >= 0.65
+    assert b.drag[2] <= 2.2
+    assert close_to(b.drag[2], b.drag[6], 0.01)
+}
+
+test "boat: the sea is as rough as the game's, and repeats" {
+    let sum: f32 = 0.0
+    let top: f32 = 0.0
+    for i in 0u32..4000 {
+        let h = sea_at(dice(i * 3) * SEA_TILE, dice(i * 3 + 1) * SEA_TILE, dice(i * 3 + 2) * SEA_LOOP, 1.0)
+        sum += h * h
+        top = fmax(top, h)
+    }
+    assert close_to(std.f32.sqrt(sum / 4000.0), 0.136, 0.006)
+    assert top > 0.35
+    assert top < 0.85
+    assert close_to(sea_at(12.0, 34.0, 5.0, 1.0), sea_at(12.0 + SEA_TILE, 34.0 - SEA_TILE, 5.0 + SEA_LOOP, 1.0), 0.002)
+}
+
+test "boat: a sail needs clear air behind it and open sky above" {
+    let r = boat_rules()
+    let w = raft(r, 2, 3)
+    let s = stow(mut w, r, "sail", 1.5, -12.0, PI)
+    let _ = stow(mut w, r, "steeringwheel.boat", 1.5, -9.0, PI)
+    assert !w.becalmed(r, s)
+    let b = stow(mut w, r, "sail", 1.5, -10.6, PI)
+    assert w.becalmed(r, s)
+    w.remove(b, r)
+    let s = w.find(w.ps[w.ps.len() - 2].id)
+    let _ = w.add(piece(B_FLOOR, G_WOOD, v3(1.5, 6.5, -12.0), 0.0), r)
+    assert w.becalmed(r, s)
+}
+
+test "boat: you float with your head out, and climb back aboard" {
+    let r = boat_rules()
+    let w = raft(r, 1, 2)
+    w.afloat = true
+    let me = Player { p: v3(0.0, -1.0, -2.0), v: v3(0.0, 0.0, 0.0), yaw: PI, pitch: 0.0, ground: false, tall: 1.8, free: false, rest: 0.0, ladder: false, deep: 0.0, swims: false, hoist: 0.0 }
+    let still = Wish { x: 0.0, z: 0.0, jump: false, duck: false, run: false }
+    // The boat lies 27 cm low in the water, which here means the water stands that high.
+    for i in 0u32..240 {
+        me.deep = 0.27 - me.p.y
+        me.step(w, r, still, 0.0166)
+    }
+    assert me.swims
+    assert me.eye().y > 0.35
+    assert me.eye().y < 0.6
+    for i in 0u32..130 {
+        me.deep = 0.27 - me.p.y
+        me.step(w, r, Wish { x: 0.0, z: 1.0, jump: false, duck: false, run: false }, 0.0166)
+    }
+    assert me.p.z < -5.0
+    assert near(me.p.y, 0.6)
+}

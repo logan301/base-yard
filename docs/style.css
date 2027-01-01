@@ -91,6 +91,11 @@ kbd{display:inline-block;min-width:22px;padding:0 5px;margin-right:3px;border-ra
 .pick3{display:grid;grid-template-columns:repeat(3,1fr);gap:3px}
 .menu .pick5{grid-template-columns:repeat(5,auto)}
 .menu .pick5 button{padding-inline:3px}
+/* Bases or boats: which yard you are in. */
+.menu .mode{display:grid;grid-template-columns:1fr 1fr;gap:3px}
+.menu .mode button{padding:9px;background:rgba(247,235,225,.1);font-size:18px}
+.menu .mode button:hover{background:rgba(247,235,225,.2)}
+.menu .mode .on,.menu .mode .on:hover{background:var(--blue)}
 .menu .note{color:#ff9d8b}
 .menu .dial{grid-template-columns:130px 1fr 70px;column-gap:10px}
 .menu .dial [type=number]{padding:4px 6px;border:0;background:rgba(247,235,225,.1)}
@@ -122,6 +127,7 @@ kbd{display:inline-block;min-width:22px;padding:0 5px;margin-right:3px;border-ra
 #pads .main{grid-column:1/-1;height:64px;background:rgba(205,65,43,.85);font-size:20px}
 #pads .main.down{background:#e8644f}
 #touch:not(.can-ring) [data-a=ring],#touch:not(.can-spin) [data-a=spin],#touch:not(.can-flip) [data-a=flip],#touch:not(.can-pin) [data-a=pin],#touch:not(.can-open) [data-k=KeyE],#touch:not(.can-fire) [data-a=aim],#touch:not(.can-place):not(.can-hit):not(.can-fire) .main{visibility:hidden}
+#app:not(.sea) [data-k=KeyE] span:nth-child(2),.sea [data-k=KeyE] span:nth-child(1),.sea #tops [data-a=dummy]{display:none}
 #touch:not(.can-place) .main span:nth-child(1),#touch:not(.can-hit) .main span:nth-child(2),#touch:not(.can-fire) .main span:nth-child(3){display:none}
 /* The stick comes to wherever the thumb lands in this corner. */
 #stick{position:absolute;left:0;bottom:0;width:40%;height:62%;touch-action:none}

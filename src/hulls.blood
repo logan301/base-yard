@@ -1,0 +1,112 @@
+/// The boat blocks: what you bump into, measured from the game, and what you see, which is our own.
+namespace yard
+
+fn post(z: f32) -> Part { slab(-0.075, z - 0.0776, 0.075, z + 0.0776, 0.0, 1.031) }
+
+pub fn boat_parts(kind: u32) -> Vec<Part> {
+    let t: f32 = 0.075
+    match kind {
+        22 => [slab(-1.5, -1.5, 1.5, 1.5, -3.0, 0.1)]
+        23 => [tri_slab(0.025, -3.01, 0.1)]
+        24 => [slab(-1.5, -1.5, 1.5, 1.5, -0.01, 0.1)]
+        25 => [tri_slab(0.0, -0.023, 0.1)]
+        26 => [slab(-1.5, -1.5, 1.5, -1.35, -0.05, 0.1), slab(-1.5, 1.35, 1.5, 1.5, -0.05, 0.1), slab(-1.5, -1.35, -1.35, 1.35, -0.05, 0.1), slab(1.35, -1.35, 1.5, 1.35, -0.05, 0.1)]
+        27 => tri_frame(0.15, -0.05, 0.1)
+        28 => [slab(-t, -1.5, t, 1.5, 0.0, 3.0)]
+        29 => [slab(-t, -1.5, t, -0.6, 0.0, 3.0), slab(-t, 0.6, t, 1.5, 0.0, 3.0), slab(-t, -0.6, t, 0.6, 2.2, 3.0), slab(-t, -0.6, t, 0.6, 0.0, 0.12)]
+        30 => [slab(-t, -1.5, t, 1.5, 0.0, 1.064), slab(-t, -1.5, t, 1.5, 2.234, 3.0), slab(-t, -1.5, t, -1.088, 1.064, 2.234), slab(-t, 1.086, t, 1.5, 1.064, 2.234)]
+        31 => [slab(-0.07, -1.351, 0.07, 1.351, 0.0, 0.993), post(-1.4225), post(1.4225)]
+        32 => {
+            let o = [slab(-0.07, -1.35, 0.07, -0.469, 0.0, 0.993), slab(-0.07, 0.475, 0.07, 1.355, 0.0, 0.993), slab(-0.035, -0.326, 0.035, 0.326, 0.02, 0.42)]
+            for z in [-1.4225f32, -0.401, 0.402, 1.4225] { o.push(post(z)) }
+            o
+        }
+        33 => {
+            let o = [post(-1.4225), post(1.4225)]
+            for y in [0.169f32, 0.414, 0.647, 0.868] { o.push(slab(-0.02, -1.35, 0.02, 1.35, y - 0.085, y + 0.085)) }
+            o
+        }
+        _ => {
+            let o: Vec<Part> = []
+            for s in [[1.377f32, 0.222, 0.096], [1.095, 0.47, 0.134], [0.857, 0.705, 0.097], [0.609, 0.96, 0.097], [0.358, 1.214, 0.097], [0.097, 1.462, 0.097], [-0.144, 1.71, 0.097], [-0.407, 1.953, 0.135], [-0.642, 2.214, 0.1], [-0.892, 2.474, 0.1], [-1.124, 2.72, 0.1], [-1.374, 2.972, 0.1]] {
+                o.push(slab(s[0] - s[2], -0.622, s[0] + s[2], 0.627, s[1] - 0.031, s[1] + 0.031))
+            }
+            for z in [-0.687f32, 0.688] {
+                o.push(Part { n: 4, x: [-1.5, 1.42, 1.42, -1.5], z: [z - 0.07, z - 0.07, z + 0.07, z + 0.07], lo: [2.79, 0.0, 0.0, 2.79], hi: [3.1, 0.31, 0.31, 3.1] })
+            }
+            o
+        }
+    }
+}
+
+/// A hull's skin: planks laid lengthwise in strakes, each row set in a little further than the one above.
+fn strakes(mut o: Vec<f32>, tri: bool, top: f32, side: f32, dark: f32) {
+    let rows: [[f32; 3]; 5] = [[0.0, -0.10, 0.1], [0.03, -0.62, -0.10], [0.07, -1.18, -0.62], [0.16, -1.80, -1.18], [0.34, -2.60, -1.80]]
+    for r in rows {
+        let p = if tri { tri_slab(-r[0], r[1], r[2]) } else { slab(r[0] - 1.5, r[0] - 1.5, 1.5 - r[0], 1.5 - r[0], r[1], r[2]) }
+        push_part(mut o, p, if r[0] == 0.0 { top } else { side }, if r[0] == 0.0 { dark } else { side }, side)
+    }
+    // Ribs up the sides.
+    let c = v3(0.0, 0.0, if tri { 0.866 } else { 0.0 })
+    let p = if tri { tri_slab(0.0, 0.0, 0.1) } else { slab(-1.5, -1.5, 1.5, 1.5, 0.0, 0.1) }
+    for i in 0..p.n {
+        let a = p.foot(i)
+        let b = p.foot(i + 1)
+        let out = p.side(i)
+        for k in [0.14f32, 0.5, 0.86] {
+            let at = a.add(b.sub(a).mul(k)).add(c.sub(a.add(b.sub(a).mul(k))).norm().mul(0.02))
+            push_beam(mut o, at.add(v3(0.0, -0.08, 0.0)), at.sub(out.mul(0.12)).add(v3(0.0, -1.7, 0.0)), out, 0.13, 0.07, dark)
+        }
+    }
+}
+
+pub fn boat_mesh(kind: u32) -> Vec<f32> {
+    let o: Vec<f32> = []
+    let deck = M_PLANKS
+    let side = paint_of("w6a4a30")
+    let dark = paint_of("w4a3322")
+    let pale = paint_of("w9c7d55")
+    let rope = paint_of("fb59a6c")
+    let up = v3(0.0, 1.0, 0.0)
+    let x = v3(1.0, 0.0, 0.0)
+    match kind {
+        22 => strakes(mut o, false, deck, side, dark)
+        23 => strakes(mut o, true, deck, side, dark)
+        24 | 25 => {
+            push_part(mut o, boat_parts(kind)[0], deck, dark, side)
+            if kind == B_FLOOR { for z in [-0.75f32, 0.0, 0.75] { push_beam(mut o, v3(-1.45, -0.05, z), v3(1.45, -0.05, z), up, 0.11, 0.08, dark) } }
+            else { for z in [0.5f32, 1.2] { push_beam(mut o, v3(z * 0.577 - 1.42, -0.05, z), v3(1.42 - z * 0.577, -0.05, z), up, 0.1, 0.06, dark) } }
+        }
+        26 | 27 => { for p in boat_parts(kind) { push_part(mut o, p, pale, dark, side) } }
+        28 | 29 | 30 => {
+            for p in boat_parts(kind) { push_part(mut o, p, dark, M_PLANKS, dark) }
+            let low: f32 = if kind == B_WINDOW { 1.064 } else { 0.0 }
+            for s in [-1.0f32, 1.0] {
+                push_beam(mut o, v3(s * 0.085, 0.07, -1.5), v3(s * 0.085, 0.07, if kind == B_DOORWAY { -0.6 } else { 1.5 }), x, 0.13, 0.05, dark)
+                if kind == B_DOORWAY { push_beam(mut o, v3(s * 0.085, 0.07, 0.6), v3(s * 0.085, 0.07, 1.5), x, 0.13, 0.05, dark) }
+                push_beam(mut o, v3(s * 0.085, 2.93, -1.5), v3(s * 0.085, 2.93, 1.5), x, 0.13, 0.05, dark)
+                for z in [-1.43f32, 1.43] { push_beam(mut o, v3(s * 0.085, 0.0, z), v3(s * 0.085, 3.0, z), x, 0.13, 0.05, dark) }
+                if kind == B_WALL { push_beam(mut o, v3(s * 0.085, 0.14, -1.38), v3(s * 0.085, 2.87, 1.38), x, 0.13, 0.04, pale) } else {
+                    let a: f32 = if kind == B_DOORWAY { 0.65 } else { 1.13 }
+                    let b: f32 = if kind == B_DOORWAY { 2.25 } else { 2.28 }
+                    for z in [-a, a] { push_beam(mut o, v3(s * 0.085, low, z), v3(s * 0.085, b, z), x, 0.09, 0.04, pale) }
+                    push_beam(mut o, v3(s * 0.085, b, -a), v3(s * 0.085, b, a), x, 0.09, 0.04, pale)
+                    if kind == B_WINDOW { push_beam(mut o, v3(s * 0.085, low, -a), v3(s * 0.085, low, a), x, 0.09, 0.04, pale) }
+                }
+            }
+        }
+        31 | 32 => {
+            for p in boat_parts(kind) { push_part(mut o, p, pale, if p.x[1] > 0.072 { dark } else { side }, dark) }
+            if kind == B_LOW { push_beam(mut o, v3(0.0, 0.99, -1.35), v3(0.0, 0.99, 1.35), up, 0.17, 0.05, pale) }
+            else { for s in [-1.0f32, 1.0] { push_beam(mut o, v3(0.0, 0.99, s * 0.47), v3(0.0, 0.99, s * 1.35), up, 0.17, 0.05, pale) } }
+        }
+        33 => {
+            for p in boat_parts(kind) { push_part(mut o, p, pale, if p.x[1] > 0.072 { dark } else { side }, dark) }
+            for z in [-1.4225f32, 1.4225] { for y in [0.3f32, 0.75] { push_box(mut o, -0.088, y, z - 0.09, 0.088, y + 0.09, z + 0.09, rope) } }
+        }
+        _ => {
+            for p in boat_parts(kind) { push_part(mut o, p, if p.hi[0] == p.hi[1] { deck } else { dark }, dark, dark) }
+        }
+    }
+    o
+}

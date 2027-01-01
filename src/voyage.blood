@@ -1,0 +1,432 @@
+/// Boat building in the yard: the station, letting the boat go, sailing it, and putting it back.
+namespace yard
+
+// What the wheel of something on a boat offers.
+pub const A_STEER: u32 = 20
+pub const A_EDIT: u32 = 21
+pub const A_MAIN: u32 = 22
+pub const A_TURN: u32 = 23
+pub const A_BACK: u32 = 24
+
+/// Going in and out of building takes a rest this long, and a boat must be slower than this for it.
+const EDIT_REST: f32 = 5.0
+const EDIT_SPEED: f32 = 2.0
+/// With nobody aboard a boat shuts itself down. It looks this often.
+const LOOK_ABOARD: f32 = 2.0
+/// Sails look for wind this often.
+const WIND_REST: f32 = 5.0
+/// Overboard and this far off, you are put back.
+const LOST: f32 = 150.0
+
+/// What a boat trip needs to know.
+pub struct Trip {
+    /// The boat while it is at sea, nothing while it is at the station.
+    pub boat: Vec<Boat>
+    /// Where the station stands in the world: it stays where a boat was last taken apart.
+    pub home: Swing
+    /// Holding the steering wheel.
+    pub steers: bool
+    pub aboard: bool
+    /// The sea's own clock.
+    pub t: f32
+    /// How much of the waves' height there is, which eases off at the station.
+    pub big: f32
+    pub rest: f32
+    look: f32
+    wind: f32
+    /// The other yard while this one is in use: its pieces as a save, and its belt.
+    pub spare: str
+    pub belt: Vec<u32>
+}
+
+pub fn Trip.new(belt: Vec<u32>) -> Trip {
+    Trip { boat: [], home: Swing { p: v3(0.0, 0.0, 0.0), q: STILL }, steers: false, aboard: true, t: 0.0, big: NEAR_SHORE, rest: 0.0, look: 0.0, wind: 0.0, spare: "", belt: belt.clone() }
+}
+
+/// First `a`, then `s`.
+pub fn Swing.and(s: Swing, a: Swing) -> Swing { Swing { p: s.to(a.p), q: s.q.mul(a.q) } }
+pub fn Swing.to(s: Swing, p: V3) -> V3 { p.by(s.q).add(s.p) }
+pub fn Swing.from(s: Swing, p: V3) -> V3 { p.sub(s.p).by(s.q.back()) }
+
+pub fn Game.asea(g: Game) -> bool { g.trip.boat.len() > 0 }
+
+/// From the yard, where every piece and the player stay, to where the boat has taken them.
+pub fn Game.out(g: Game) -> Swing { if g.asea() { g.trip.boat[0].out() } else { g.trip.home } }
+
+/// Which way the crosshair points, for the pieces: a boat leans, but your view stays level.
+pub fn Game.look_dir(g: Game) -> V3 {
+    if !g.asea() { return g.me.dir() }
+    let q = g.out().q
+    let d = g.me.dir().turn(q.yaw())
+    d.by(q.back())
+}
+
+/// The belt you get on a first visit.
+pub fn first_belt(r: Rules, sea: bool) -> Vec<u32> {
+    let o: Vec<u32> = [BLOCK, BLOCK, BLOCK, BLOCK, BLOCK, if sea { BLOCK } else { RIFLE }]
+    if sea {
+        let at: u64 = 2
+        for c in ["steeringwheel.boat", "sail", "smallengine", "anchor"] {
+            for n in 0..r.items.len() { if r.items[n].code == c { o[at] = n.to_u32() } }
+            at += 1
+        }
+    }
+    o
+}
+
+/// Puts the player at the start of the yard in use.
+fn Game.to_start(mut g: Game) {
+    g.me.v = v3(0.0, 0.0, 0.0)
+    g.me.deep = 0.0
+    g.me.swims = false
+    if g.world.sea {
+        g.me.p = v3(0.0, STAND_Y, -0.9)
+        g.me.yaw = PI
+        g.me.pitch = -0.5
+    } else {
+        g.me.p = v3(0.0, land(0.0, -6.0), -6.0)
+        g.me.yaw = 0.0
+        g.me.pitch = -0.12
+    }
+}
+
+/// Changes between building bases and building boats. Each keeps its own pieces and belt.
+pub fn Game.switch(mut g: Game, sea: bool) needs { Host } {
+    if g.world.sea == sea { return }
+    if g.asea() { g.dock() }
+    let was = encode_base(g.world, g.rules)
+    // What was saved stays as it is unless something changed: a save this version can't read must not be lost.
+    if g.save_t > 0.0 { Host.save(bytes(save_key(g.world.sea)), bytes(was)) }
+    let back = g.trip.spare.clone()
+    g.trip.spare = was
+    let belt = g.belt.clone()
+    g.belt = g.trip.belt.clone()
+    g.trip.belt = belt
+    g.world.clear()
+    g.world.sea = sea
+    g.world.afloat = false
+    if decode_base(back, g.rules) is .Some(ps) && boats_only(ps, sea, g.rules) { g.world.load(ps, g.rules) }
+    g.trip.home = Swing { p: v3(0.0, 0.0, 0.0), q: STILL }
+    g.trip.big = NEAR_SHORE
+    g.trip.steers = false
+    g.falling.clear()
+    g.let_go()
+    g.slot = 0
+    g.plan_kind = if sea { B_HULL } else { K_FOUND }
+    g.flipped = false
+    g.turns = 0
+    g.find = ""
+    g.tab = if sea { BOAT_TAB } else { 0 }
+    g.to_start()
+    g.changed()
+    g.save_t = 0.0
+    Host.save(bytes("mode"), bytes(if sea { "boat" } else { "base" }))
+    Host.mark(bytes("app"), bytes("sea"), if sea { 1 } else { 0 })
+}
+
+pub fn save_key(sea: bool) -> str { if sea { "boat1" } else { "base3" } }
+
+/// Whether every block hangs on every other.
+fn World.one_boat(w: World) -> bool {
+    let seen = Vec.filled<bool>(w.ps.len(), false)
+    let todo: Vec<u64> = []
+    let blocks: u64 = 0
+    for i in 0..w.ps.len() {
+        if !w.ps[i].is_block() { continue }
+        blocks += 1
+        if todo.len() == 0 {
+            todo.push(i)
+            seen[i] = true
+        }
+    }
+    let at: u64 = 0
+    while at < todo.len() {
+        for l in w.links[todo[at]] {
+            if !seen[l.other] && w.ps[l.other].is_block() {
+                seen[l.other] = true
+                todo.push(l.other)
+            }
+        }
+        at += 1
+    }
+    blocks > 0 && at == blocks
+}
+
+/// What a boat still lacks before it can go to sea. Nothing if it is ready.
+pub fn World.lacks(w: World, r: Rules) -> str {
+    if w.helm(r) == NOBODY { return "It needs a steering wheel" }
+    let push = false
+    for p in w.ps { if !p.is_block() {
+        let m = r.items[p.item.to_u64()].moves
+        if m == MOVES_SAIL || m == MOVES_ENGINE { push = true }
+    } }
+    if !push { return "It needs a sail or an engine" }
+    if !w.one_boat() { return "All of it has to be joined together" }
+    ""
+}
+
+/// Lets the boat go. The station goes with it, as it does when you finish at the wheel in the game.
+fn Game.launch(mut g: Game) needs { Host } {
+    if g.trip.rest > 0.0 { return }
+    let no = g.world.lacks(g.rules)
+    if no.len() > 0 {
+        g.say(no)
+        return
+    }
+    let .Some(b) = g.world.launch(g.rules) else { return }
+    b.p = g.trip.home.to(b.c)
+    b.p.y = 0.0
+    b.q = g.trip.home.q.mul(b.r)
+    b.was_p = b.p
+    b.was_q = b.q
+    b.t = g.trip.t
+    g.trip.boat.push(move b)
+    g.trip.rest = EDIT_REST
+    g.trip.look = LOOK_ABOARD
+    g.trip.aboard = true
+    g.world.afloat = true
+    g.close_ring()
+    g.aim.show = false
+    g.good.show = false
+    g.play(S_SET_WOOD, 1.0, 0.0)
+}
+
+/// Shuts everything down: sails go up, engines stop, the wheel goes back to the middle.
+fn Game.power_down(mut g: Game) {
+    for i in 0..g.world.ps.len() {
+        let p = g.world.ps[i]
+        if p.is_block() { continue }
+        let m = g.rules.items[p.item.to_u64()].moves
+        if m == MOVES_SAIL || m == MOVES_ENGINE { g.world.ps[i].open = false }
+    }
+    if g.asea() {
+        g.trip.boat[0].wheel = 0.0
+        g.trip.boat[0].steer = 0.0
+        g.trip.boat[0].rig(g.world, g.rules)
+    }
+}
+
+/// Puts a station round the boat where it lies.
+fn Game.dock(mut g: Game) {
+    g.power_down()
+    for i in 0..g.world.ps.len() {
+        let p = g.world.ps[i]
+        if p.is_block() { continue }
+        let m = g.rules.items[p.item.to_u64()].moves
+        if m >= MOVES_SAIL && m <= MOVES_ANCHOR {
+            g.world.ps[i].open = false
+            g.world.ps[i].swing = 0.0
+            g.world.ps[i].back = false
+        }
+    }
+    let b = g.trip.boat[0]
+    let q = yaw_q(b.q.yaw()).mul(b.r.back()).norm()
+    let p = v3(b.p.x, 0.0, b.p.z).sub(b.c.by(q))
+    g.trip.home = Swing { p: v3(p.x, 0.0, p.z), q: q }
+    g.trip.big = b.big()
+    g.trip.boat.clear()
+    g.trip.steers = false
+    g.trip.rest = EDIT_REST
+    g.world.afloat = false
+}
+
+fn Game.edit(mut g: Game) needs { Host } {
+    if g.trip.rest > 0.0 {
+        g.say("Deploy & Edit is on cooldown.")
+        return
+    }
+    if g.trip.boat[0].v.len() > EDIT_SPEED {
+        g.say("The boat is moving too fast to edit.")
+        return
+    }
+    g.dock()
+    g.play(S_SET_WOOD, 1.0, 0.0)
+}
+
+// ── What is on the boat ────────────────────────────────────────────────
+
+/// Whether a piece is part of what makes a boat go.
+pub fn Game.gear(g: Game, p: Piece) -> u32 {
+    if p.is_block() { return 0 }
+    let m = g.rules.items[p.item.to_u64()].moves
+    if m >= MOVES_SAIL && m <= MOVES_ANCHOR { m } else { 0 }
+}
+
+/// What E does to it, in the game's words.
+pub fn Game.gear_word(g: Game, p: Piece) -> str {
+    if !g.asea() { return if g.gear(p) == MOVES_HELM { "Finish boat" } else { "" } }
+    match g.gear(p) {
+        20 => if p.open { "Raise sail" } else { "Lower sail" }, 21 => if p.open { "Stop engine" } else { "Start engine" }
+        22 => if g.trip.steers { "Let go" } else { "Steer" }, 23 => if p.open { "Raise anchor" } else { "Lower anchor" }, _ => ""
+    }
+}
+
+/// What its wheel offers when E is held.
+pub fn Game.gear_acts(g: Game, p: Piece) -> Vec<u32> {
+    if !g.asea() { return [] }
+    match g.gear(p) { 20 => [A_MAIN, A_TURN], 21 => [A_MAIN, A_BACK], 22 => [A_STEER, A_EDIT], _ => [] }
+}
+
+/// Lets a sail or the anchor down or up, and starts or stops an engine.
+fn Game.work(mut g: Game, i: u64) needs { Host } {
+    let p = g.world.ps[i]
+    let m = g.gear(p)
+    if m == MOVES_HELM {
+        if g.asea() { g.take_wheel(i) } else { g.launch() }
+        return
+    }
+    if !g.asea() { return }
+    // Sails and anchors finish what they are doing first.
+    if m != MOVES_ENGINE && p.swing > 0.0 && p.swing < 1.0 { return }
+    if m == MOVES_ANCHOR && !p.open && !g.clear_below(p) {
+        g.say(why(E_SPACE))
+        return
+    }
+    g.world.ps[i].open = !p.open
+    g.play(match m { 20 => S_SET_SOFT, 21 => S_SET_METAL, _ => S_ROLL }, 1.0, 0.03)
+    if m == MOVES_SAIL && !p.open { g.feel_wind() }
+    g.trip.boat[0].rig(g.world, g.rules)
+}
+
+/// The anchor needs a metre and a half of free water under it.
+fn Game.clear_below(g: Game, p: Piece) -> bool {
+    let at = v3(0.0, 0.084, -0.732).by(p.q).add(p.p)
+    g.world.touching(g.rules, rod_hull(at.sub(v3(0.0, 0.75, 0.0)), v3(0.0, 1.0, 0.0), 0.3, 0.75), L_BLOCKS, NOBODY, true) == NOBODY
+}
+
+/// A sail catches no wind with something close behind it, or with a roof over it.
+pub fn World.becalmed(w: World, r: Rules, i: u64) -> bool {
+    let p = w.ps[i]
+    let back = v3(0.0, 0.0, -1.0).by(p.q)
+    for y in [4.67f32, 3.39] {
+        let from = v3(0.0, y, 0.0).by(p.q).add(p.p)
+        if w.touching(r, rod_hull(from.add(back.mul(1.0)), back, 0.5, 1.0), L_BLOCKS | L_THING, i, false) != NOBODY { return true }
+    }
+    w.ray(r, v3(-0.045, 3.12, 0.023).by(p.q).add(p.p), v3(0.0, 1.0, 0.0), 40.0, L_BLOCKS).ok
+}
+
+fn Game.feel_wind(mut g: Game) {
+    for i in 0..g.world.ps.len() {
+        if g.gear(g.world.ps[i]) != MOVES_SAIL || !g.world.ps[i].open { continue }
+        let b = g.world.becalmed(g.rules, i)
+        g.world.ps[i].back = b
+    }
+}
+
+/// A choice from the wheel of something on the boat.
+fn Game.gear_act(mut g: Game, a: u32) needs { Host } {
+    let i = g.world.find(g.on)
+    if i == NOBODY || !g.asea() { return }
+    match a {
+        20 | 22 => { if g.trip.steers { g.leave_wheel() } else { g.work(i) } }
+        21 => g.edit(),
+        23 => {
+            let p = g.world.ps[i]
+            if p.open || p.swing > 0.0 {
+                g.say("Raise the sail first")
+                return
+            }
+            g.world.ps[i].q = p.q.mul(yaw_q(PI)).norm()
+            g.play(S_SET_SOFT, 1.0, 0.03)
+            g.trip.boat[0].rig(g.world, g.rules)
+        }
+        _ => {
+            g.world.ps[i].back = !g.world.ps[i].back
+            g.play(S_SET_METAL, 1.0, 0.03)
+            g.trip.boat[0].rig(g.world, g.rules)
+        }
+    }
+}
+
+fn Game.take_wheel(mut g: Game, i: u64) needs { Host } {
+    if g.trip.boat[0].flipped() { return }
+    let p = g.world.ps[i]
+    g.trip.steers = true
+    g.me.free = false
+    g.me.swims = false
+    g.me.v = v3(0.0, 0.0, 0.0)
+    g.me.p = v3(0.0, 0.0, -0.7).by(p.q).add(p.p)
+    g.me.tall = 1.8
+    g.me.yaw = p.q.yaw()
+    g.me.pitch = -0.1
+    g.play(S_SET_WOOD, 0.7, 0.03)
+}
+
+pub fn Game.leave_wheel(mut g: Game) {
+    g.trip.steers = false
+    g.me.rest = 0.3
+    g.me.ground = true
+}
+
+// ── Each frame ─────────────────────────────────────────────────────────
+
+/// Whether the player is in the space that moves along with the boat.
+fn Game.on_board(g: Game) -> bool {
+    let b = g.trip.boat[0]
+    let m = g.me.p.sub(b.c).by(b.r.back())
+    std.f32.abs(m.x) <= b.half.x + 0.1 && std.f32.abs(m.z) <= b.half.z + 0.1 && m.y > -0.6 && m.y < b.half.y * 2.0 + 3.0
+}
+
+/// Moves the sea and the boat on by `dt`, with `turn` the way the wheel is being pulled.
+fn Game.voyage(mut g: Game, turn: f32, dt: f32) needs { Host } {
+    if !g.world.sea { return }
+    g.trip.rest = fmax(0.0, g.trip.rest - dt)
+    if !g.asea() {
+        g.trip.t += dt
+        if g.trip.t > SEA_LOOP * 20.0 { g.trip.t -= SEA_LOOP * 20.0 }
+        g.trip.big += (NEAR_SHORE - g.trip.big) * fmin(1.0, dt * 0.5)
+        g.soak()
+        return
+    }
+    g.trip.look -= dt
+    g.trip.wind -= dt
+    if g.trip.wind <= 0.0 {
+        g.trip.wind = WIND_REST
+        g.feel_wind()
+    }
+    let helm = g.world.helm(g.rules)
+    if g.trip.steers {
+        let at = clampf(g.trip.boat[0].wheel + turn * WHEEL_SPEED * dt, -WHEEL_MOST, WHEEL_MOST)
+        g.trip.boat[0].wheel = at
+        g.trip.boat[0].steer = -at / WHEEL_MOST
+    }
+    let wheel = g.trip.boat[0].wheel / WHEEL_MOST
+    if helm != NOBODY { g.world.ps[helm].swing = wheel }
+    // Sails fill and empty while they move, so what pushes is looked up again every frame.
+    let look = g.trip.boat[0].look
+    g.trip.boat[0].rig(g.world, g.rules)
+    g.trip.boat[0].look = look
+    let old = g.out()
+    g.trip.boat[0].sail(dt)
+    g.trip.t = g.trip.boat[0].t
+    g.trip.big = g.trip.boat[0].big()
+    let new = g.out()
+    if g.trip.steers && g.trip.boat[0].flipped() { g.leave_wheel() }
+    if !g.trip.steers {
+        g.trip.aboard = g.on_board()
+        if !g.trip.aboard {
+            // Overboard the world stands still and the boat slips away. It may have come round the other side of the sea.
+            let at = old.to(g.me.p)
+            let gone = new.from(at)
+            if gone.sub(g.me.p).len() < SEA_TILE * 0.5 { g.me.p = gone }
+            g.me.yaw -= new.q.yaw() - old.q.yaw()
+            if g.me.p.sub(g.trip.boat[0].c).len() > LOST && helm != NOBODY {
+                let h = g.world.ps[helm]
+                g.me.p = v3(0.0, 0.1, -0.7).by(h.q).add(h.p)
+                g.me.v = v3(0.0, 0.0, 0.0)
+                g.say("Back on board")
+            }
+        }
+    } else { g.trip.aboard = true }
+    if g.trip.look <= 0.0 {
+        g.trip.look = LOOK_ABOARD
+        if !g.trip.aboard { g.power_down() }
+    }
+    g.soak()
+}
+
+/// How deep the player stands in the water.
+fn Game.soak(mut g: Game) {
+    let at = g.out().to(g.me.p)
+    g.me.deep = sea_at(at.x, at.z, g.trip.t, g.trip.big) - at.y
+}

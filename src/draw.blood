@@ -3,8 +3,8 @@ namespace yard
 
 const SLOT_GHOST: u32 = 140
 const SLOT_ICON: u32 = 141
-/// Deployables' meshes start here, three to an item: the still part and two that move.
-const ITEM_MESH: u32 = 300
+/// Deployables' meshes start here, LEAVES to an item.
+const ITEM_MESH: u32 = 400
 const SHADOW_HALF: f32 = 24.0
 
 pub struct Eye { pub at: V3, pub r: V3, pub t: V3, pub f: V3, pub fov: f32 }
@@ -13,12 +13,13 @@ pub struct Eye { pub at: V3, pub r: V3, pub t: V3, pub f: V3, pub fov: f32 }
 pub fn Game.view(g: Game) -> f32 { g.fov - SIGHT_ZOOM * g.gun.sight() }
 
 fn Game.camera(g: Game, aspect: f32) -> Eye {
-    let f = g.me.dir()
+    let o = g.out()
+    let f = g.me.dir().turn(o.q.yaw())
     let r = v3(0.0, 1.0, 0.0).cross(f).norm()
     // The slider is the sideways view on a 16:9 screen, as in the game.
     let fov = 2.0 * std.f32.atan2(std.f32.tan(rad(g.view()) * 0.5) * 0.5625, 1.0)
     if aspect < 1.0 { fov = fmin(rad(82.0), fov * 1.25) }
-    Eye { at: g.me.eye(), r: r, t: f.cross(r), f: f, fov: fov }
+    Eye { at: o.to(g.me.eye()), r: r, t: f.cross(r), f: f, fov: fov }
 }
 
 fn put4(mut u: Vec<f32>, a: f32, b: f32, c: f32, d: f32) {
@@ -35,7 +36,7 @@ fn Game.uniforms(g: Game, e: Eye, aspect: f32) -> Vec<f32> {
     let cam = lens(e.fov, aspect, 0.06, 420.0).mul(view_of(e.at, e.r, e.t, e.f))
     for x in cam.m { u.push(x) }
     let sun = v3(-0.50, 0.62, -0.44).norm()
-    let focus = g.me.p.add(heading(g.me.yaw).mul(8.0))
+    let focus = e.at.sub(v3(0.0, 1.5, 0.0)).add(heading(e.f.bearing()).mul(8.0))
     let sr = v3(0.0, 1.0, 0.0).cross(sun).norm()
     let st = sun.cross(sr)
     // Move in whole texels so shadow edges don't crawl.
@@ -48,7 +49,9 @@ fn Game.uniforms(g: Game, e: Eye, aspect: f32) -> Vec<f32> {
     put4(mut u, e.at.x, e.at.y, e.at.z, g.time)
     put4(mut u, sun.x, sun.y, sun.z, 0.0)
     put4(mut u, 0.0, 0.0, 0.0, 0.0)
-    put4(mut u, 1.0 / 2048.0, 0.0, 0.0, 0.0)
+    // Whether the eye is under water, and whether there is any.
+    let under = g.world.sea && sea_at(e.at.x, e.at.z, g.trip.t, g.trip.big) > e.at.y
+    put4(mut u, 1.0 / 2048.0, if under { 1.0 } else { 0.0 }, if g.world.sea { 1.0 } else { 0.0 }, 0.0)
     let k = std.f32.tan(e.fov * 0.5)
     put4(mut u, e.r.x * k * aspect, e.r.y * k * aspect, e.r.z * k * aspect, 0.0)
     put4(mut u, e.t.x * k, e.t.y * k, e.t.z * k, 0.0)
@@ -78,13 +81,13 @@ fn Game.mown(g: Game) -> Vec<f32> {
 
 /// Has an item's three meshes made and sent the first time it is needed.
 fn Game.made(mut g: Game, item: u32) needs { Host } {
-    if g.meshes.len() == 0 { g.meshes = Vec.filled<u8>(g.rules.items.len() * 3, 0) }
-    let at = item.to_u64() * 3
+    if g.meshes.len() == 0 { g.meshes = Vec.filled<u8>(g.rules.items.len() * LEAVES.to_u64(), 0) }
+    let at = item.to_u64() * LEAVES.to_u64()
     if g.meshes[at] != 0 { return }
-    for leaf in 0u32..3 {
+    for leaf in 0..LEAVES {
         let m = item_mesh(g.rules, item.to_u64(), leaf)
         g.meshes[at + leaf.to_u64()] = if m.len() > 0 { 1 } else { 2 }
-        if m.len() > 0 { Host.mesh(ITEM_MESH + item * 3 + leaf, m) }
+        if m.len() > 0 { Host.mesh(ITEM_MESH + item * LEAVES + leaf, m) }
     }
 }
 
@@ -109,12 +112,12 @@ fn Game.show_piece(mut g: Game, mut b: Batch, x: Piece, at: Swing, fade: f32, se
     }
     g.made(x.item)
     let moves = g.rules.items[x.item.to_u64()].moves
-    for leaf in 0u32..3 {
-        if g.meshes[(x.item * 3 + leaf).to_u64()] != 1 { continue }
-        let id = ITEM_MESH + x.item * 3 + leaf
-        let t = ease(x.swing)
+    for leaf in 0..LEAVES {
+        if g.meshes[(x.item * LEAVES + leaf).to_u64()] != 1 { continue }
+        let id = ITEM_MESH + x.item * LEAVES + leaf
+        let t = if moves >= MOVES_SAIL { x.swing } else { ease(x.swing) }
         let s = leaf_swing(moves, leaf, t)
-        b.put(id, at.p.add(s.p.by(at.q)), if moves == 3 && leaf > 0 { t } else { 0.0 }, at.q.mul(s.q), fade, 0.0, seed)
+        b.put(id, at.p.add(s.p.by(at.q)), leaf_roll(moves, leaf, t), at.q.mul(s.q), fade, 0.0, seed)
     }
 }
 
@@ -143,7 +146,7 @@ fn Game.icon(mut g: Game, item: u32) needs { Host } {
     let r = v3(0.0, 1.0, 0.0).cross(f).norm()
     let t = f.cross(r)
     let ids: Vec<u32> = []
-    for leaf in 0u32..3 { if g.meshes[(item * 3 + leaf).to_u64()] == 1 { ids.push(ITEM_MESH + item * 3 + leaf) } }
+    for leaf in 0..LEAVES { if g.meshes[(item * LEAVES + leaf).to_u64()] == 1 { ids.push(ITEM_MESH + item * LEAVES + leaf) } }
     g.portrait(P_MAIN, m, f, r, t, item, ids)
 }
 
@@ -186,20 +189,27 @@ fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
     let aspect = fmax(w, 1.0) / fmax(h, 1.0)
     let e = g.camera(aspect)
     let u = g.uniforms(e, aspect)
-    let b = Batch { ids: [], lists: [], at: Vec.filled<u32>(ITEM_MESH.to_u64() + g.rules.items.len() * 3, 0) }
+    let b = Batch { ids: [], lists: [], at: Vec.filled<u32>(ITEM_MESH.to_u64() + g.rules.items.len() * LEAVES.to_u64(), 0) }
+    // At sea everything is drawn where the boat has taken it.
+    let o = g.out()
     for i in 0..g.world.ps.len() {
         let x = g.world.ps[i]
-        let at = g.world.pose(g.rules, i)
+        let at = o.and(g.world.pose(g.rules, i))
         g.show_piece(mut b, x, at, 0.0, i.to_f32())
     }
     for i in 0..g.falling.len() {
         let d = g.falling[i]
-        g.show_piece(mut b, d.x, Swing { p: d.x.p.sub(v3(0.0, d.t * d.t * 7.0, 0.0)), q: yaw_q(d.t * 0.3).mul(d.x.q) }, d.t, 0.0)
+        g.show_piece(mut b, d.x, o.and(Swing { p: d.x.p.sub(v3(0.0, d.t * d.t * 7.0, 0.0)), q: yaw_q(d.t * 0.3).mul(d.x.q) }), d.t, 0.0)
     }
     for i in 0..b.ids.len() { Host.inst(b.ids[i], b.lists[i]) }
     if g.mow {
-        Host.inst(X_GRASS, g.mown())
+        if g.world.sea { Host.deck(DECK_W.to_u32(), g.world.deck_map()) } else { Host.inst(X_GRASS, g.mown()) }
         g.mow = false
+    }
+    if g.world.sea && !g.asea() {
+        let one: Vec<f32> = []
+        push_inst(mut one, o.p, 0.0, o.q, 1.0, 0.0, 0.0, 0.0)
+        Host.inst(X_STATION, one)
     }
     let dolls: Vec<f32> = []
     for d in g.dummies { push_inst(mut dolls, d.p, 0.0, yaw_q(d.yaw), 1.0, 0.0, 0.0, 0.0) }
@@ -211,20 +221,25 @@ fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
     Host.pass(1)
     Host.paint(P_SHADOW, u)
     for i in b.ids { Host.draw(i, i) }
-    Host.draw(X_TREE, X_TREE)
-    Host.draw(X_ROCK, X_ROCK)
-    Host.draw(X_DUMMY, X_DUMMY)
+    if !g.world.sea {
+        Host.draw(X_TREE, X_TREE)
+        Host.draw(X_ROCK, X_ROCK)
+        Host.draw(X_DUMMY, X_DUMMY)
+    } else if !g.asea() { Host.draw(X_STATION, X_STATION) }
     Host.state(GL_WRITE | GL_CULL)
     Host.pass(0)
     Host.paint(P_MAIN, u)
     for i in b.ids { if i < ITEM_MESH { Host.draw(i, i) } }
-    Host.draw(X_LAND, X_LAND)
-    Host.draw(X_ROCK, X_ROCK)
-    Host.draw(X_TREE, X_TREE)
+    if !g.world.sea {
+        Host.draw(X_LAND, X_LAND)
+        Host.draw(X_ROCK, X_ROCK)
+        Host.draw(X_TREE, X_TREE)
+    }
     Host.state(GL_WRITE)
+    if g.world.sea && !g.asea() { Host.draw(X_STATION, X_STATION) }
     for i in b.ids { if i >= ITEM_MESH { Host.draw(i, i) } }
-    Host.draw(X_GRASS, X_GRASS)
-    if g.range_lit && (g.dummies.len() > 0 || g.gun.marks.len() > 0) {
+    if !g.world.sea { Host.draw(X_GRASS, X_GRASS) }
+    if !g.world.sea && g.range_lit && (g.dummies.len() > 0 || g.gun.marks.len() > 0) {
         Host.paint(P_RANGE, u)
         Host.draw(X_DUMMY, X_DUMMY)
         Host.state(GL_BLEND)
@@ -233,18 +248,21 @@ fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
     }
     Host.paint(P_SKY, u)
     Host.sky()
+    if g.world.sea { g.draw_sea(u, o) }
     if !g.playing() { return }
     if g.aim.show && !g.ring && g.has_piece() {
+        let out = o
         let o: Vec<f32> = []
-        push_inst(mut o, g.aim.p, 0.0, g.aim.q, 1.0, 0.0, if g.aim.err == E_OK { 1.0 } else { 2.0 }, 0.0)
+        let at = out.and(Swing { p: g.aim.p, q: g.aim.q })
+        push_inst(mut o, at.p, 0.0, at.q, 1.0, 0.0, if g.aim.err == E_OK { 1.0 } else { 2.0 }, 0.0)
         Host.inst(SLOT_GHOST, o)
         Host.state(GL_BLEND | GL_CULL)
         u[42] = 1.0
         Host.paint(P_MAIN, u)
         let x = g.hand()
-        if x.item == BLOCK { Host.draw(x.kind * GRADES, SLOT_GHOST) } else {
+        if x.item == BLOCK { Host.draw(form_of(x.kind) * GRADES + (if is_boat(x.kind) { G_WOOD } else { 0 }), SLOT_GHOST) } else {
             g.made(x.item)
-            for leaf in 0u32..3 { if g.meshes[(x.item * 3 + leaf).to_u64()] == 1 { Host.draw(ITEM_MESH + x.item * 3 + leaf, SLOT_GHOST) } }
+            for leaf in 0..LEAVES { if g.meshes[(x.item * LEAVES + leaf).to_u64()] == 1 { Host.draw(ITEM_MESH + x.item * LEAVES + leaf, SLOT_GHOST) } }
         }
         u[42] = 0.0
     }
@@ -252,7 +270,7 @@ fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
         if g.range_lit { g.draw_gun(mut u) }
         return
     }
-    if g.slot > 1 { return }
+    if g.slot > 1 || g.trip.steers { return }
     // What you are holding, drawn over everything.
     u[40] = 9.0
     u[41] = if g.slot == 1 { g.swing } else { 0.0 }
@@ -261,6 +279,18 @@ fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
     Host.paint(P_MAIN, u)
     let held = if g.slot == 0 { X_PLAN } else { X_HAMMER }
     Host.draw(held, held)
+}
+
+/// The water, over everything that stands in it. `at` is where the boat is.
+fn Game.draw_sea(g: Game, u: Vec<f32>, at: Swing) needs { Host } {
+    if Host.ready(P_SEA) == 0 { return }
+    let s = u.clone()
+    let q = at.q.back()
+    for i in 0u64..3 { s[40 + i] = match i { 0 => at.p.x, 1 => at.p.y, _ => at.p.z } }
+    for i in 0u64..8 { s[72 + i] = match i { 0 => g.trip.big, 1 => g.trip.t, 2 => 0.0, 3 => 0.0, 4 => q.x, 5 => q.y, 6 => q.z, _ => q.w } }
+    Host.state(GL_WRITE | GL_BLEND)
+    Host.paint(P_SEA, s)
+    Host.draw(X_SEA, X_SEA)
 }
 
 /// The rifle in your hands. `u` 18 and 19 say how it is held.
