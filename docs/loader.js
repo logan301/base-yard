@@ -241,13 +241,30 @@
   const phone = matchMedia('(pointer: coarse)').matches;
   fingers(phone);
 
+  // Crouch is Ctrl, so crouching forward is Ctrl+W, which closes the tab. Chrome, Brave and Edge give a page that key only in
+  // full screen, so play there. Macs close with Cmd+W, and Firefox never lets go of the key: those keep their window.
+  const fills = !phone && !!navigator.userAgentData && navigator.userAgentData.platform !== 'macOS';
+  let fillDue = false;
+  const fill = () => {
+    // Needs a fresh click or key press. Without one, the next one does it.
+    if (!fillDue || !locked || !navigator.userActivation?.isActive) return;
+    fillDue = false;
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen?.()?.catch?.(() => {});
+  };
+  // In full screen the browser keeps Esc for leaving it, so the inventory never hears it.
+  document.addEventListener('fullscreenchange', () => {
+    if (fills && !document.fullscreenElement && app.classList.contains('bag')) for (const on of [1, 0]) call('by_key', game, 'Escape', on);
+  });
+
   // ── Input ────────────────────────────────────────────────────────────────────────────────────
   document.addEventListener('pointerlockchange', () => {
     const was = locked;
     locked = document.pointerLockElement === view;
     if (was && !locked && wantLock) call('by_ui', game, 'pause');
+    if (locked && !was) { fillDue = fills; fill(); }
   });
   addEventListener('keydown', (e) => {
+    fill();
     const typing = e.target.matches?.('input[type=search],input[type=number]');
     if (typing && e.key === 'Enter') e.target.blur();
     if (typing && e.code !== 'Tab' && e.code !== 'Escape' || e.metaKey || e.altKey) return;
@@ -257,7 +274,7 @@
   });
   addEventListener('keyup', (e) => call('by_key', game, e.code, 0));
   addEventListener('blur', () => { for (const k of ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ShiftLeft', 'KeyC', 'KeyE', 'ControlLeft']) call('by_key', game, k, 0); });
-  // Crouch is Ctrl in the game, and Ctrl+W closes a tab: ask first.
+  // Where full screen can't keep Ctrl+W from closing the tab, ask first.
   addEventListener('beforeunload', (e) => { if (locked) e.preventDefault(); });
   addEventListener('contextmenu', (e) => { if (e.target === view || app.classList.contains('playing')) e.preventDefault(); });
   view.addEventListener('wheel', (e) => { e.preventDefault(); call('by_wheel', game, e.deltaY); }, { passive: false });
@@ -266,6 +283,7 @@
   let drag = null;
   view.addEventListener('pointerdown', (e) => {
     wakeSound();
+    fill();
     if (!app.classList.contains('playing')) return;
     if (locked) return call('by_press', game, e.button, 1);
     if (e.button === 2) return call('by_press', game, 2, 1);
