@@ -1,0 +1,420 @@
+/// Trying out a peek: target dummies, and the rifle's bullets.
+namespace yard
+
+/// The rifle's number in the belt and the inventory, far above any deployable's.
+pub const RIFLE: u32 = 5000
+pub const MAX_DUMMIES: u64 = 12
+const MAX_MARKS: u64 = 80
+
+// From the game: a shot every 0.133 s, 375 m/s, slowed by air, and the sight takes 24 degrees off the view.
+const SHOT_GAP: f32 = 0.1333
+const BULLET_SPEED: f32 = 375.0
+const BULLET_DRAG: f32 = 0.6
+pub const SIGHT_ZOOM: f32 = 24.0
+/// What stops a bullet.
+const SOLID: u32 = L_BUILD | L_THING | 1
+
+@derive(Copy)
+pub struct Dummy { pub id: u32, pub p: V3, pub yaw: f32 }
+
+@derive(Copy)
+pub struct Bullet { pub p: V3, pub v: V3, pub t: f32 }
+
+/// A bullet hole, and the piece or dummy it is in. 0 is the ground.
+@derive(Copy)
+pub struct Mark { pub p: V3, pub n: V3, pub on: u32, pub doll: bool }
+
+/// A rounded, tapering part of the dummy, which is drawn and hit as the same shape.
+@derive(Copy)
+struct Limb { a: V3, b: V3, ra: f32, rb: f32, head: bool }
+
+/// A player standing up is 1.8 m tall. The joints are where a player's are.
+fn limbs() -> Vec<Limb> {
+    let o: Vec<Limb> = []
+    for line in """
+        0 1.615 0.015 0 1.69 0.015 0.098 0.098 1
+        0 1.44 0 0 1.58 0.01 0.062 0.055 0
+        -0.13 1.39 0 0.13 1.39 0 0.085 0.085 0
+        0 1.21 0.01 0 1.36 0.01 0.14 0.13 0
+        -0.06 1.23 0.01 -0.085 1.35 0.005 0.12 0.11 0
+        0.06 1.23 0.01 0.085 1.35 0.005 0.12 0.11 0
+        -0.035 1.0 0 -0.05 1.2 0.005 0.118 0.125 0
+        0.035 1.0 0 0.05 1.2 0.005 0.118 0.125 0
+        -0.065 0.93 0 0.065 0.93 0 0.112 0.112 0
+        -0.095 0.89 0 -0.11 0.5 0.012 0.088 0.06 0
+        0.095 0.89 0 0.11 0.5 0.012 0.088 0.06 0
+        -0.11 0.5 0.012 -0.115 0.1 -0.015 0.06 0.045 0
+        0.11 0.5 0.012 0.115 0.1 -0.015 0.06 0.045 0
+        -0.115 0.045 -0.04 -0.135 0.045 0.14 0.045 0.042 0
+        0.115 0.045 -0.04 0.135 0.045 0.14 0.045 0.042 0
+        -0.2 1.385 0 -0.265 1.13 -0.015 0.06 0.047 0
+        0.2 1.385 0 0.265 1.13 -0.015 0.06 0.047 0
+        -0.265 1.13 -0.015 -0.28 0.89 0.045 0.046 0.035 0
+        0.265 1.13 -0.015 0.28 0.89 0.045 0.046 0.035 0
+        -0.28 0.87 0.05 -0.275 0.79 0.07 0.038 0.03 0
+        0.28 0.87 0.05 0.275 0.79 0.07 0.038 0.03 0
+        """.split("\n") {
+        let n = figures(line)
+        if n.len() == 9 { o.push(Limb { a: v3(n[0], n[1], n[2]), b: v3(n[3], n[4], n[5]), ra: n[6], rb: n[7], head: n[8] > 0.5 }) }
+    }
+    o
+}
+
+pub fn dummy_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    for l in limbs() {
+        let d = l.b.sub(l.a)
+        let long = d.len()
+        let up = d.norm()
+        let side = (if std.f32.abs(up.x) > 0.8 { v3(0.0, 0.0, 1.0) } else { v3(1.0, 0.0, 0.0) })
+        let fwd = side.cross(up).norm()
+        side = up.cross(fwd)
+        // Rings from one rounded end to the other: how far along, how wide, and how much the surface faces up.
+        let rings: Vec<V3> = []
+        for i in 0u32..6 {
+            let w = (i.to_f32() / 5.0 - 1.0) * PI / 2.0
+            rings.push(v3(std.f32.sin(w) * l.ra, std.f32.cos(w) * l.ra, std.f32.sin(w)))
+        }
+        for i in 0u32..6 {
+            let w = i.to_f32() / 5.0 * PI / 2.0
+            rings.push(v3(long + std.f32.sin(w) * l.rb, std.f32.cos(w) * l.rb, std.f32.sin(w)))
+        }
+        for i in 0..rings.len() - 1 { for s in 0u32..16 {
+            for q in [v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.0), v3(1.0, 1.0, 0.0), v3(0.0, 0.0, 0.0), v3(1.0, 1.0, 0.0), v3(0.0, 1.0, 0.0)] {
+                let k = rings[if q.y > 0.5 { i + 1 } else { i }]
+                let w = (s.to_f32() + q.x) * 2.0 * PI / 16.0
+                let out = side.mul(std.f32.cos(w)).add(fwd.mul(std.f32.sin(w)))
+                let at = l.a.add(up.mul(k.x)).add(out.mul(k.y))
+                let n = out.mul(std.f32.sqrt(fmax(0.0, 1.0 - k.z * k.z))).add(up.mul(k.z))
+                for x in [at.x, at.y, at.z, n.x, n.y, n.z, w * l.ra, k.x, 55.0] { o.push(x) }
+            }
+        } }
+    }
+    o
+}
+
+/// How far along a line a dummy is hit, or `far` if it is not. `head` says where.
+pub fn Dummy.hit(k: Dummy, o: V3, d: V3, far: f32, mut head: bool) -> f32 {
+    let lo = o.sub(k.p).turn(-k.yaw)
+    let ld = d.turn(-k.yaw)
+    // Nowhere near it.
+    let mid = v3(0.0, 0.9, 0.0).sub(lo)
+    let past = mid.sub(ld.mul(clampf(mid.dot(ld), 0.0, far)))
+    if past.dot(past) > 1.1 { return far }
+    let best = far
+    for l in limbs() {
+        // Steps along the line by how far off the limb still is, which never steps through it.
+        let t = fmax(0.0, mid.dot(ld) - 1.1)
+        let s = l.b.sub(l.a)
+        for i in 0u32..48 {
+            let p = lo.add(ld.mul(t))
+            let w = clampf(p.sub(l.a).dot(s) / s.dot(s), 0.0, 1.0)
+            let off = p.sub(l.a.add(s.mul(w))).len() - (l.ra + (l.rb - l.ra) * w)
+            if off < 0.001 {
+                if t < best {
+                    best = t
+                    head = l.head
+                }
+                break
+            }
+            t += off * 0.96
+            if t >= best { break }
+        }
+    }
+    best
+}
+
+/// How high the floor or the ground is under a point.
+pub fn floor_under(w: World, r: Rules, p: V3) -> f32 {
+    let low = land(p.x, p.z)
+    let h = w.ray(r, p, v3(0.0, -1.0, 0.0), fmax(0.0, p.y - low), SOLID)
+    if h.ok { p.y - h.t } else { low }
+}
+
+/// Where a dummy goes when this is looked at: on the floor there, or at the foot of a wall.
+pub fn dummy_spot(w: World, r: Rules, o: V3, d: V3, far: f32, mut at: V3) -> bool {
+    let h = w.ray(r, o, d, far, SOLID)
+    let g = land_ray(o, d, far)
+    if g < h.t {
+        at = o.add(d.mul(g))
+        at.y = land(at.x, at.z)
+        return true
+    }
+    if !h.ok { return false }
+    at = o.add(d.mul(h.t))
+    if h.n.y > 0.5 { return true }
+    // Off the wall by half a body, then down.
+    let off = v3(h.n.x, 0.0, h.n.z)
+    if off.len() > 0.1 { at = at.add(off.norm().mul(0.3)) } else { at.y -= 0.05 }
+    at.y = floor_under(w, r, at)
+    true
+}
+
+// ── The rifle ──────────────────────────────────────────────────────────
+
+/// How much of its sideways kick a shot has, by how far into a burst it is.
+fn drift(t: f32) -> f32 {
+    let k = clampf(t, 0.0, 1.0)
+    let k2 = k * k
+    let k3 = k2 * k
+    (k3 - 2.0 * k2 + k) * 2.3384 + (3.0 * k2 - 2.0 * k3) - (k3 - k2) * 0.0767
+}
+
+pub struct Gun {
+    /// The aim button is down; how far up the sight is, 0 to 1; and how far down the rifle is held to run.
+    pub aim: bool
+    pub up: f32
+    pub low: f32
+    pub fire: bool
+    /// Seconds to the next shot, seconds since the last, and shots in this burst.
+    pub wait: f32
+    pub since: f32
+    pub burst: u32
+    /// Kick still to come, in radians right and up, the time left to take it, and what has been taken so far.
+    pub kick_x: f32
+    pub kick_y: f32
+    pub kick_t: f32
+    pub off_x: f32
+    pub off_y: f32
+    pub shots: Vec<Bullet>
+    pub marks: Vec<Mark>
+    /// How long the hit marker stays, and whether it was the head.
+    pub hit_t: f32
+    pub head: bool
+}
+
+pub fn Gun.new() -> Gun {
+    Gun {
+        aim: false, up: 0.0, low: 1.0, fire: false, wait: 0.0, since: 9.0, burst: 0
+        kick_x: 0.0, kick_y: 0.0, kick_t: 0.0, off_x: 0.0, off_y: 0.0, shots: [], marks: [], hit_t: 0.0, head: false
+    }
+}
+
+/// How far up the sight is, slowing as it gets there.
+pub fn Gun.sight(k: Gun) -> f32 { k.up * (2.0 - k.up) }
+
+/// The shove of the last shot: back fast, then forward again.
+pub fn Gun.punch(k: Gun) -> f32 {
+    let t = k.since / 0.15
+    if t < 0.17 { t / 0.17 } else { fmax(0.0, 1.0 - (t - 0.17) / 0.16) }
+}
+
+/// A bullet leaves the eye, a little off straight. Three dice: how far off, which way, and the kick.
+pub fn Gun.shoot(mut k: Gun, o: V3, d: V3, seed: u32) {
+    let e = k.sight()
+    let wide = ((2.5 + (0.2 - 2.5) * e) + fmin(1.0, 0.1 * k.burst.to_f32())) * 0.3
+    let a = dice(seed * 3) * 2.0 * PI
+    let m = std.f32.tan(rad(wide * std.f32.sqrt(dice(seed * 3 + 1))))
+    let side = v3(0.0, 1.0, 0.0).cross(d).norm()
+    let up = d.cross(side)
+    let way = d.add(side.mul(std.f32.cos(a) * m)).add(up.mul(std.f32.sin(a) * m)).norm()
+    k.shots.push(Bullet { p: o, v: way.mul(BULLET_SPEED), t: 0.0 })
+    let scale = 1.0 - 0.25 * e
+    let y = (2.5 + dice(seed * 3 + 2)) * scale
+    let x = (1.5 + dice(seed * 3 + 5)) * drift(k.burst.to_f32() / 10.0) * scale
+    // The game stops the climb 20 degrees from where the burst began.
+    let gone = std.f32.sqrt(k.off_x * k.off_x + k.off_y * k.off_y)
+    let left = clampf((rad(20.0) - gone) / rad(3.0), 0.0, 1.0)
+    k.kick_x = rad(x) * left
+    k.kick_y = rad(y) * left
+    k.kick_t = 0.1
+    k.burst += 1
+    k.since = 0.0
+}
+
+/// The player pulling against the kick: what they undo is not undone again afterwards.
+pub fn Gun.pull(mut k: Gun, dx: f32, dy: f32) {
+    if dx * k.off_x < 0.0 { k.off_x = if k.off_x > 0.0 { fmax(0.0, k.off_x + dx) } else { fmin(0.0, k.off_x + dx) } }
+    if dy < 0.0 && k.off_y > 0.0 { k.off_y = fmax(0.0, k.off_y + dy) }
+}
+
+/// Turns the view by this frame's share of the kick, or back once the firing stops.
+pub fn Gun.sway(mut k: Gun, mut me: Player, dt: f32) {
+    if k.kick_t > 0.0 {
+        let part = fmin(1.0, dt / k.kick_t)
+        let x = k.kick_x * part
+        let y = k.kick_y * part
+        k.kick_x -= x
+        k.kick_y -= y
+        k.kick_t -= dt
+        me.yaw += x
+        me.pitch = clampf(me.pitch + y, -1.54, 1.54)
+        k.off_x += x
+        k.off_y += y
+    } else if k.since > 0.16 && (k.off_x != 0.0 || k.off_y != 0.0) {
+        let part = 1.0 - std.f32.exp(-dt * 9.0)
+        me.yaw -= k.off_x * part
+        me.pitch = clampf(me.pitch - k.off_y * part, -1.54, 1.54)
+        k.off_x *= 1.0 - part
+        k.off_y *= 1.0 - part
+        if std.f32.abs(k.off_x) + std.f32.abs(k.off_y) < 0.0002 {
+            k.off_x = 0.0
+            k.off_y = 0.0
+        }
+    }
+}
+
+fn Gun.mark(mut k: Gun, m: Mark) {
+    if k.marks.len() >= MAX_MARKS {
+        let first = k.marks[0].p
+        let gone = false
+        k.marks.retain { x =>
+            let keep = gone || x.p.sub(first).len() > 0.00001
+            if !keep { gone = true }
+            keep
+        }
+    }
+    k.marks.push(m)
+}
+
+/// What a bullet did.
+pub const HIT_NONE: u32 = 0
+pub const HIT_BODY: u32 = 1
+pub const HIT_HEAD: u32 = 2
+
+/// Moves the bullets on. Gives the best hit on a dummy.
+pub fn Gun.fly(mut k: Gun, w: World, r: Rules, ds: Vec<Dummy>, dt: f32) -> u32 {
+    let got = HIT_NONE
+    let list = std.mem.take(mut k.shots)
+    for b in list {
+        let speed = b.v.len()
+        let d = b.v.mul(1.0 / fmax(0.001, speed))
+        let far = speed * dt
+        let h = w.ray(r, b.p, d, far, SOLID)
+        let best = if h.ok { h.t } else { far }
+        let g = land_ray(b.p, d, far)
+        let ground = g < best
+        if ground { best = g }
+        let who: u32 = 0
+        let head = false
+        for x in ds {
+            let here = false
+            let t = x.hit(b.p, d, best, mut here)
+            if t < best {
+                best = t
+                who = x.id
+                head = here
+            }
+        }
+        let p = b.p.add(d.mul(best))
+        if who > 0 {
+            got = if head { HIT_HEAD } else if got == HIT_HEAD { HIT_HEAD } else { HIT_BODY }
+            k.mark(Mark { p: p.sub(d.mul(0.006)), n: d.mul(-1.0), on: who, doll: true })
+        } else if ground { k.mark(Mark { p: p, n: land_up(p.x, p.z), on: 0, doll: false }) } else if h.ok {
+            let o = w.ps[h.idx]
+            // Doors swing, so holes in them would be left hanging in the air.
+            if o.is_block() || r.items[o.item.to_u64()].moves == 0 { k.mark(Mark { p: p, n: h.n, on: o.id, doll: false }) }
+        } else if b.t + dt < 0.8 {
+            k.shots.push(Bullet { p: p, v: b.v.mul(fmax(0.0, 1.0 - BULLET_DRAG * dt)).sub(v3(0.0, 9.81 * dt, 0.0)), t: b.t + dt })
+        }
+    }
+    got
+}
+
+// ── In the yard ────────────────────────────────────────────────────────
+
+fn Game.keep_dummies(g: Game) needs { Host } {
+    let s = ""
+    for d in g.dummies { for x in [d.p.x, d.p.y, d.p.z, d.yaw] { s.push("${(x * 1000.0).to_i32()},") } }
+    Host.save(bytes("dummies"), bytes(s))
+}
+
+pub fn read_dummies(s: str) -> Vec<Dummy> {
+    let o: Vec<Dummy> = []
+    let n: Vec<f32> = []
+    for w in s.split(",") { if w.len() > 0 { n.push((std.num.parse_f64(w) ?? 0.0).to_f32() / 1000.0) } }
+    for i in 0..n.len() / 4 {
+        let p = v3(n[i * 4], n[i * 4 + 1], n[i * 4 + 2])
+        if std.f32.is_finite(p.x + p.y + p.z + n[i * 4 + 3]) && p.len() < 200.0 && o.len() < MAX_DUMMIES { o.push(Dummy { id: o.len().to_u32() + 1, p: p, yaw: n[i * 4 + 3] }) }
+    }
+    o
+}
+
+/// The dummy key: puts one where you look, or takes away the one you look at.
+fn Game.dummy(mut g: Game) needs { Host } {
+    let o = g.me.eye()
+    let d = g.me.dir()
+    let far = g.world.ray(g.rules, o, d, 100.0, SOLID).t
+    let who: u32 = 0
+    for x in g.dummies {
+        let head = false
+        let t = x.hit(o, d, far, mut head)
+        if t < far {
+            far = t
+            who = x.id
+        }
+    }
+    if who > 0 {
+        g.dummies.retain { x => x.id != who }
+        g.gun.marks.retain { m => !(m.doll && m.on == who) }
+        g.play(S_PICK, 1.0, 0.04)
+        g.keep_dummies()
+        return
+    }
+    if g.dummies.len() >= MAX_DUMMIES {
+        g.say("That is as many dummies as the yard holds")
+        return
+    }
+    let at = v3(0.0, 0.0, 0.0)
+    if !dummy_spot(g.world, g.rules, o, d, 100.0, mut at) {
+        g.say("Look at the floor or the ground to put a dummy there")
+        return
+    }
+    let id: u32 = 1
+    for x in g.dummies { if x.id >= id { id = x.id + 1 } }
+    g.dummies.push(Dummy { id: id, p: at, yaw: o.sub(at).bearing() })
+    g.play(S_SET_SOFT, 1.0, 0.04)
+    g.keep_dummies()
+}
+
+/// After the base changes: dummies drop to whatever floor is left, and holes go with what they were in.
+fn Game.tidy_range(mut g: Game) needs { Host } {
+    let moved: Vec<u32> = []
+    for i in 0..g.dummies.len() {
+        let d = g.dummies[i]
+        let y = floor_under(g.world, g.rules, d.p.add(v3(0.0, 0.3, 0.0)))
+        if std.f32.abs(y - d.p.y) > 0.002 {
+            g.dummies[i].p.y = y
+            moved.push(d.id)
+        }
+    }
+    let list = std.mem.take(mut g.gun.marks)
+    for m in list {
+        let keep = if m.doll {
+            let still = true
+            for d in moved { if d == m.on { still = false } }
+            still
+        } else { m.on == 0 || g.world.find(m.on) != NOBODY }
+        if keep { g.gun.marks.push(m) }
+    }
+    if moved.len() > 0 { g.keep_dummies() }
+}
+
+/// The rifle, each frame: aiming, firing, and where the bullets have got to.
+fn Game.range(mut g: Game, running: bool, dt: f32) needs { Host } {
+    let held = g.slot > 1 && g.belt[g.slot.to_u64()] == RIFLE
+    let want = held && g.gun.aim && !g.bag
+    g.gun.up = if want { fmin(1.0, g.gun.up + dt * 3.0) } else { fmax(0.0, g.gun.up - dt * 2.0) }
+    if !held { g.gun.up = 0.0 }
+    let low: f32 = if !held { 1.0 } else if running { 0.8 } else { 0.0 }
+    g.gun.low = if held { g.gun.low + (low - g.gun.low) * fmin(1.0, dt * 9.0) } else { 1.0 }
+    g.gun.since += dt
+    g.gun.hit_t -= dt
+    if g.gun.since > 0.3 { g.gun.burst = 0 }
+    g.gun.wait = fmax(g.gun.wait - dt, if held && g.gun.fire { -dt } else { 0.0 })
+    if held && g.gun.fire && g.gun.low < 0.3 {
+        while g.gun.wait <= 0.0 {
+            g.rolls += 1
+            g.gun.shoot(g.me.eye(), g.me.dir(), g.rolls)
+            g.play(S_SHOT, 0.8, 0.02)
+            g.gun.wait += SHOT_GAP
+        }
+    }
+    g.gun.sway(mut g.me, dt)
+    if g.gun.shots.len() == 0 { return }
+    let got = g.gun.fly(g.world, g.rules, g.dummies, dt)
+    if got == HIT_NONE { return }
+    g.gun.hit_t = 0.2
+    g.gun.head = got == HIT_HEAD
+    g.play(if got == HIT_HEAD { S_HEADSHOT } else { S_HITMARK }, 0.6, 0.0)
+}

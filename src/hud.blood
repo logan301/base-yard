@@ -13,9 +13,9 @@ pub const U_COUNT: u64 = 7
 pub fn ui_id(i: u64) -> str { match i { 0 => "belt", 1 => "wheel", 2 => "info", 3 => "panel", 4 => "toast", 5 => "tabs", _ => "grid" } }
 
 /// What the on-screen buttons depend on, each a class on their box in the page.
-pub const PADS: u32 = 9
+pub const PADS: u32 = 11
 pub fn pad_name(i: u32) -> str {
-    match i { 0 => "can-ring", 1 => "can-spin", 2 => "can-flip", 3 => "can-pin", 4 => "pinned", 5 => "can-open", 6 => "can-place", 7 => "can-hit", _ => "flying" }
+    match i { 0 => "can-ring", 1 => "can-spin", 2 => "can-flip", 3 => "can-pin", 4 => "pinned", 5 => "can-open", 6 => "can-place", 7 => "can-hit", 8 => "flying", 9 => "can-fire", _ => "aiming" }
 }
 
 fn dp(x: f32) -> str {
@@ -154,7 +154,7 @@ pub fn belt_html(g: Game) -> str {
         if i > 1 && n == BLOCK {
             o.push("<button$on data-a=\"slot:$i\" data-slot=\"$i\" aria-label=\"Empty slot\"></button>")
         } else if i > 1 {
-            let name = g.rules.items[n.to_u64()].name
+            let name = g.label(n)
             o.push("<button$on data-a=\"slot:$i\" data-slot=\"$i\" draggable=\"true\" data-drag=\"s$i\" title=\"$name\" aria-label=\"$name\"><b class=\"ic ic-$n\"></b></button>")
         } else {
             let name = if i == 0 { "Building Plan" } else { "Hammer" }
@@ -166,6 +166,11 @@ pub fn belt_html(g: Game) -> str {
 
 // ── The inventory ──────────────────────────────────────────────────────
 
+/// The rifle has a tab of its own after the deployables' tabs.
+const GUN_TAB: u32 = 12
+
+pub fn Game.label(g: Game, n: u32) -> str { if n == RIFLE { "Assault Rifle with Holosight" } else { g.rules.items[n.to_u64()].name.clone() } }
+
 /// What the inventory is showing: the open tab, or everything that matches the search.
 pub fn Game.shown(g: Game) -> Vec<u32> {
     let o: Vec<u32> = []
@@ -174,13 +179,15 @@ pub fn Game.shown(g: Game) -> Vec<u32> {
         let on = if g.find.len() > 0 { i.name.lower().contains(g.find) } else { i.tab == g.tab }
         if on { o.push(n.to_u32()) }
     }
+    let gun = if g.find.len() > 0 { "assault rifle with holosight ak47".contains(g.find) } else { g.tab == GUN_TAB }
+    if gun { o.push(RIFLE) }
     o
 }
 
 pub fn tabs_html(g: Game) -> str {
     let o = ""
     let n: u32 = 0
-    for line in tab_rows().split("\n") {
+    for line in "${tab_rows()}\nWeapons".split("\n") {
         let name = line.trim()
         if name.len() == 0 { continue }
         let on = if n == g.tab && g.find.len() == 0 { " class=\"on\"" } else { "" }
@@ -194,7 +201,7 @@ pub fn grid_html(g: Game) -> str {
     let o = ""
     let list = g.shown()
     for n in list {
-        let name = g.rules.items[n.to_u64()].name
+        let name = g.label(n)
         o.push("<button data-a=\"item:$n\" data-over=\"$n\" draggable=\"true\" data-drag=\"i$n\"><b class=\"ic ic-$n\"></b><span>$name</span></button>")
     }
     if list.len() == 0 { o.push("<p>Nothing by that name.</p>") }
@@ -256,7 +263,7 @@ fn key_row(g: Game, name: str, which: u32, code: str) -> str {
 fn touch_help() -> str {
     let o = "<dl><dt>Left thumb</dt><dd>Move. Push all the way to run</dd><dt>Drag the view</dt><dd>Look around</dd><dt>Wheel</dt><dd>Pick a piece. With the hammer: upgrade, rotate, demolish</dd>"
     o.push("<dt>Open</dt><dd>Doors and hatches. Hold to pick up</dd><dt>Snap</dt><dd>Lines items up with walls and each other</dd>")
-    o.push("<dt>Inventory</dt><dd>Tap an item to put it on the belt. Tap it on the belt twice to take it off</dd><dt>Noclip</dt><dd>Fly where you look. Jump goes up</dd></dl>")
+    o.push("<dt>Inventory</dt><dd>Tap an item to put it on the belt. Tap it on the belt twice to take it off</dd><dt>Noclip</dt><dd>Fly where you look. Jump goes up</dd><dt>Dummy</dt><dd>Puts a target dummy where you look, or takes it away</dd><dt>Aim</dt><dd>Rifle out: looks through the sight</dd></dl>")
     o
 }
 
@@ -265,9 +272,9 @@ pub fn menu_html(g: Game) -> str {
     if !g.begun && !g.touch { o.push("<p class=\"tip\">This will be laggy if graphics acceleration is off in your browser's settings.</p>") }
     o.push("<div class=\"cols\"><section><h2>Controls</h2>")
     if g.touch { o.push(touch_help()) } else {
-    o.push("<dl><dt><kbd>1</kbd> to <kbd>6</kbd></dt><dd>Plan, hammer, your items</dd><dt><kbd>Tab</kbd></dt><dd>Inventory</dd><dt>Left click</dt><dd>Place, or swing the hammer</dd><dt>Hold right click</dt><dd>Plan or hammer wheel</dd><dt><kbd>R</kbd></dt><dd>Rotate the piece in hand</dd>")
+    o.push("<dl><dt><kbd>1</kbd> to <kbd>6</kbd></dt><dd>Plan, hammer, your items, rifle</dd><dt><kbd>Tab</kbd></dt><dd>Inventory</dd><dt>Left click</dt><dd>Place, swing the hammer, shoot</dd><dt>Hold right click</dt><dd>Plan or hammer wheel. Aim the rifle</dd><dt><kbd>R</kbd></dt><dd>Rotate the piece in hand</dd>")
     o.push("<dt><kbd>${key_name(g.demo_key)}</kbd></dt><dd>Demolish what you look at${if g.demo_key == "KeyR" { ", hammer in hand" } else { "" }}</dd>")
-    o.push("<dt><kbd>${key_name(g.snap_key)}</kbd></dt><dd>Snap to walls (hold). With <kbd>R</kbd>, flip stairs</dd><dt><kbd>E</kbd></dt><dd>Open. Hold to pick up</dd><dt><kbd>${key_name(g.fly_key)}</kbd></dt><dd>Noclip</dd>")
+    o.push("<dt><kbd>${key_name(g.snap_key)}</kbd></dt><dd>Snap to walls (hold). With <kbd>R</kbd>, flip stairs</dd><dt><kbd>E</kbd></dt><dd>Open. Hold to pick up</dd><dt><kbd>${key_name(g.fly_key)}</kbd></dt><dd>Noclip</dd><dt><kbd>${key_name(g.dummy_key)}</kbd></dt><dd>Target dummy where you look. Again on a dummy, take it away</dd>")
     o.push("<dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Move. <kbd>Shift</kbd> run, <kbd>Ctrl</kbd> crouch, <kbd>Space</kbd> jump</dd></dl>")
     }
     o.push("</section><section><h2>Settings</h2>")
@@ -275,6 +282,7 @@ pub fn menu_html(g: Game) -> str {
         o.push(key_row(g, "Noclip key", 1, g.fly_key))
         o.push(key_row(g, "Snapping key", 2, g.snap_key))
         o.push(key_row(g, "Demolish key", 3, g.demo_key))
+        o.push(key_row(g, "Target dummy key", 4, g.dummy_key))
     }
     if g.note.len() > 0 { o.push("<p class=\"note\">${g.note}</p>") }
     o.push("<div class=\"row\"><span>Snapping</span><div class=\"pick3\">")
@@ -289,8 +297,8 @@ pub fn menu_html(g: Game) -> str {
         o.push("<p class=\"tip\">Copy both numbers from Rust's options and the mouse turns the same. In Rust, a wider view also turns faster.</p>")
     }
     o.push("<h2>Sound</h2><p class=\"tip\">These aren't Rust's official sounds. We recommend turning them down or muting them.</p>")
-    for i in 0u64..6 {
-        let name = match i { 0 => "Everything", 1 => "Building", 2 => "Hammer and plan", 3 => "Things breaking", 4 => "Doors and items", _ => "Menus" }
+    for i in 0u64..7 {
+        let name = match i { 0 => "Everything", 1 => "Building", 2 => "Hammer and plan", 3 => "Things breaking", 4 => "Doors and items", 5 => "Menus", _ => "Rifle" }
         o.push(slider(name, "vol$i", 0, 100, g.vols[i]))
     }
     o.push("</section></div>")

@@ -1,0 +1,561 @@
+/// The assault rifle and its holosight: their shapes, how they are held, and what they are made of.
+/// Measured against the game's own in centimetres, then built here from plain shapes: no copied models or pictures.
+/// The rifle's space is x right, y up, z towards the muzzle.
+namespace yard
+
+/// Where the sight is screwed on.
+const SIGHT: V3 = V3 { x: 0.05, y: 9.71, z: 7.31 }
+/// Where the eye goes to aim, in metres, and how far down the rifle tips to put the reticle in the middle.
+const AIM_EYE: V3 = V3 { x: 0.0008, y: 0.1237, z: -0.2241 }
+const AIM_TIP: f32 = 1.146
+/// Things in hand are drawn bigger than the yard is, like the game's own.
+pub const IN_HAND: f32 = 1.613
+
+/// r, R: a flat shape, thick along x or z: from, to, bevel | pairs of points along its two edges (z y or x y)
+/// b: a box: two corners, bevel. x, y, z: turned on that axis: middle | place, radius; ...
+/// t: a bent rod: radius | points. The first number is always the material.
+fn rifle_rows() -> str {
+    """
+    b 31 -1.55 3.13 1.58 1.67 7.2 22.9 0.06
+    b 31 -0.9 9.7 6.0 1.0 10.1 6.4 0.15
+    b 31 -0.9 9.7 11.0 1.0 10.1 11.5 0.15
+    r 31 -1.62 1.62 0.2 | 21.95 7.3 21.95 10.5; 22.9 7.3 22.9 10.5; 23.0 7.3 23.0 10.25; 24.6 7.3 24.6 10.25; 25.7 7.3 25.7 10.8; 26.1 7.3 26.1 11.1; 26.6 7.3 26.5 11.15; 27.0 7.3 26.9 10.8
+    r 37 -2.15 2.25 0.25 | 22.85 2.3 22.85 7.3; 34.6 2.25 34.6 7.3; 36.0 2.9 36.0 7.3
+    R 37 34.6 36.05 0.12 | -2.15 6.8 2.25 6.8; -2.1 7.6 2.2 7.6; -1.9 8.5 2.0 8.5; -1.5 9.3 1.6 9.3; -1.0 9.7 1.1 9.7
+    R 31 36.0 36.45 0.1 | -1.6 3.0 1.7 3.0; -2.1 3.7 2.2 3.7; -2.1 7.6 2.2 7.6; -1.9 8.5 2.0 8.5; -1.5 9.3 1.6 9.3; -1.0 9.65 1.1 9.65
+    b 31 -2.42 2.0 23.7 -2.0 6.5 34.3 0.08
+    b 31 2.1 2.0 23.7 2.5 6.5 34.3 0.08
+    r 50 -2.66 -2.3 0.1 | 25.85 1.75 25.85 5.9; 26.4 1.75 26.4 5.9
+    r 50 -2.66 -2.3 0.1 | 27.9 1.75 27.9 5.9; 28.45 1.75 28.45 5.9
+    r 50 -2.66 -2.3 0.1 | 30.0 1.75 30.0 5.9; 30.55 1.75 30.55 5.9
+    r 50 -2.66 -2.3 0.1 | 32.15 1.75 32.15 5.9; 32.7 1.75 32.7 5.9
+    r 50 2.4 2.75 0.1 | 25.85 1.75 25.85 5.9; 26.4 1.75 26.4 5.9
+    r 50 2.4 2.75 0.1 | 27.9 1.75 27.9 5.9; 28.45 1.75 28.45 5.9
+    r 50 2.4 2.75 0.1 | 30.0 1.75 30.0 5.9; 30.55 1.75 30.55 5.9
+    r 50 2.4 2.75 0.1 | 32.15 1.75 32.15 5.9; 32.7 1.75 32.7 5.9
+    x 47 5.6 24.65 | -2.5 0; -2.5 0.3; -2.4 0.36
+    x 47 3.4 24.65 | -2.5 0; -2.5 0.3; -2.4 0.36
+    x 47 5.6 33.55 | -2.5 0; -2.5 0.3; -2.4 0.36
+    x 47 3.4 33.55 | -2.5 0; -2.5 0.3; -2.4 0.36
+    x 47 5.6 24.65 | 2.48 0.36; 2.58 0.3; 2.58 0
+    x 47 3.4 24.65 | 2.48 0.36; 2.58 0.3; 2.58 0
+    x 47 5.6 33.55 | 2.48 0.36; 2.58 0.3; 2.58 0
+    x 47 3.4 33.55 | 2.48 0.36; 2.58 0.3; 2.58 0
+    z 31 0 8.55 | 26.9 0.85; 34.7 0.85
+    b 31 -1.42 7.3 27.05 1.45 10.0 29.45 0.3
+    b 31 -1.42 7.3 29.95 1.45 10.0 31.1 0.3
+    b 31 -1.42 7.3 32.1 1.45 9.85 33.3 0.3
+    z 31 0 8.45 | 36.4 0.95; 36.7 0.95; 36.8 0.68; 38.2 0.68
+    z 31 0 5.68 | 36.4 0.98; 42.4 0.98
+    z 51 0 5.72 | 36.45 1.0; 36.5 1.18; 38.1 1.18; 38.2 1.0
+    r 31 -0.95 0.95 0.2 | 38.1 7.7 38.1 9.4; 41.1 7.7 41.1 9.4
+    r 31 -0.75 0.75 0.15 | 38.1 6.4 38.1 7.9; 40.9 6.4 40.9 7.9
+    z 31 0 5.7 | 42.3 0.98; 42.4 1.3; 42.6 1.45; 43.3 1.45; 43.35 1.66; 53.6 1.7; 53.75 1.6; 53.75 0.8; 53.0 0.7; 53.0 0
+    x 50 5.75 52.3 | -1.72 0; -1.72 0.42; -1.5 0.5
+    x 50 5.75 49.7 | -1.72 0; -1.72 0.42; -1.5 0.5
+    x 50 5.75 47.1 | -1.72 0; -1.72 0.42; -1.5 0.5
+    x 50 5.75 52.3 | 1.5 0.5; 1.72 0.42; 1.72 0
+    x 50 5.75 49.7 | 1.5 0.5; 1.72 0.42; 1.72 0
+    x 50 5.75 47.1 | 1.5 0.5; 1.72 0.42; 1.72 0
+    r 31 -0.62 0.62 0.12 | 50.4 7.0 50.4 9.9; 52.8 7.0 52.8 9.9
+    R 31 50.5 52.7 0.06 | -0.62 9.5 0.0 9.5; -0.8 10.0 -0.25 10.05; -1.0 10.5 -0.68 10.5; -1.06 11.1 -0.76 11.05; -1.0 11.55 -0.71 11.4; -0.84 11.82 -0.6 11.62
+    R 31 50.5 52.7 0.06 | 0.62 9.5 0.0 9.5; 0.8 10.0 0.25 10.05; 1.0 10.5 0.68 10.5; 1.06 11.1 0.76 11.05; 1.0 11.55 0.71 11.4; 0.84 11.82 0.6 11.62
+    y 47 0 51.6 | 9.8 0.2; 10.9 0.16; 10.95 0
+    x 31 7.05 18.3 | 1.5 0.45; 1.95 0.45; 1.95 0.8; 2.05 0.95; 2.6 0.95; 2.7 0.8; 2.7 0.35; 2.85 0.35; 2.85 0
+    x 48 5.5 5.6 | 1.69 1.55; 1.7 1.5; 1.7 0
+    r 31 -1.25 1.35 0.2 | 18.5 3.4 12.6 3.4; 18.4 1.9 12.75 1.6; 18.0 0.5 13.3 -0.3; 17.6 -0.4 13.8 -1.4
+    r 31 -1.45 1.55 0.2 | 19.3 0.5 13.9 -1.3; 19.6 -0.5 13.6 -1.8; 20.0 -1.4 14.25 -2.95
+    r 53 -1.62 1.75 0.35 | 20.0 -1.4 14.25 -2.95; 21.2 -3.1 14.8 -4.4; 22.6 -4.8 15.3 -5.5; 23.8 -6.7 18.8 -10.1
+    r 31 -1.4 1.5 0.2 | 23.8 -6.8 18.9 -10.05; 24.1 -7.1 19.5 -10.8; 25.25 -8.6 21.1 -12.5
+    r 38 -1.25 1.35 0.45 | 6.7 3.4 2.5 3.4; 6.0 0.4 1.65 0.9; 5.4 -1.0 1.0 -0.8; 4.4 -4.3 0.05 -3.4; 4.0 -5.1 0.1 -4.15; 3.6 -5.3 0.5 -4.4
+    r 31 -0.5 0.6 0.12 | 11.75 3.2 10.3 3.2; 11.7 1.4 10.35 1.3; 11.2 0.8 10.6 0.8
+    t 31 0.22 | 0 1.2 10.9; 0 0.5 10.9; 0 -0.1 10.5; 0 -0.5 9.8; 0 -0.7 9.1; 0 -0.65 8.3; 0 -0.55 8.0
+    t 31 0.2 | 0 3.2 8.2; 0 2.4 8.05; 0 1.7 8.3; 0 1.2 8.6; 0 0.95 8.95
+    r 37 -1.45 1.45 0.5 | -3.2 3.5 -3.2 6.1; 1.7 3.5 1.7 6.3
+    y 31 0 0.1 | 6.15 1.25; 6.4 1.2; 6.45 0.9; 6.45 0.5
+    y 47 0 0.1 | 6.4 0.55; 7.1 0.55; 7.2 0.45; 7.2 0
+    z 51 0 4.95 | -7.15 2.0; -5.9 2.0; -5.5 1.75; -2.6 1.7; -2.5 1.4
+    r 52 -1.9 1.9 0.5 | -9.6 1.9 -9.6 8.0; -7.9 2.35 -7.9 7.5; -7.15 3.0 -7.15 6.9
+    r 52 -1.1 1.1 0.4 | -20.9 9.3 -20.9 11.0; -18.0 9.1 -18.0 10.85; -15.0 8.9 -15.0 10.5; -13.6 8.5 -13.6 10.15; -11.8 7.6 -11.8 9.5; -10.6 6.4 -10.4 8.7; -9.5 5.2 -9.3 7.95
+    r 52 -1.1 1.1 0.4 | -20.9 -1.05 -20.9 0.6; -18.0 -1.0 -18.0 0.7; -15.0 -0.7 -15.0 0.95; -13.0 0.0 -13.3 1.5; -11.7 0.5 -11.8 2.3; -10.6 1.2 -10.6 3.5; -9.5 1.9 -9.5 4.8
+    y 51 0 -19.7 | 0.4 1.25; 9.5 1.25
+    """
+}
+
+/// The sight, from where it is screwed on. The hood and the window are made in `hood` and `window`.
+fn sight_rows() -> str {
+    """
+    r 32 -1.68 1.68 0 | -0.9 0.3 5.2 -0.1; -0.84 0.7 5.1 0.7; -0.62 2.1 3.6 2.1
+    r 34 -1.48 1.48 0.07 | -1.0 0.46 0 0.46; -0.78 2.22 0 2.22
+    r 35 -1.62 1.62 0 | -0.77 2.16 0.3 2.16; -0.74 2.24 0.3 2.24; -0.5 2.35 0.3 2.35
+    b 36 -1.2 1.0 -1.13 -0.48 1.45 -0.8 0.05
+    b 36 0.48 1.0 -1.13 1.2 1.45 -0.8 0.05
+    z 36 0 1.72 | -1.06 0; -1.06 0.222; -1.045 0.235; -0.8 0.235
+    z 43 -1.22 2.0 | -0.87 0; -0.87 0.14; -0.83 0.17; -0.78 0.17
+    z 44 1.22 1.98 | -0.84 0; -0.84 0.16; -0.78 0.18
+    z 45 -1.18 0.5 | -1.1 0; -1.1 0.21; -1.07 0.23; -1.09 0.25; -1.07 0.32; -1.02 0.35; -0.9 0.35
+    z 45 1.18 0.5 | -1.1 0; -1.1 0.21; -1.07 0.23; -1.09 0.25; -1.07 0.32; -1.02 0.35; -0.9 0.35
+    R 39 -1.06 -0.6 0.04 | -1.83 0 -1.83 0.5; -1.62 0 -1.55 0.62; -1.52 -0.1 -1.5 0.3; -1.3 -0.1 -1.3 0.17; -0.74 -0.1 -1.0 0.17
+    R 39 -1.06 -0.6 0.04 | 1.83 0 1.83 0.5; 1.62 0 1.55 0.62; 1.52 -0.1 1.5 0.3; 1.3 -0.1 1.3 0.17; 0.74 -0.1 1.0 0.17
+    R 50 -2.2 -0.5 0.02 | -0.97 0.17 -0.66 0.46; 0.97 0.17 0.66 0.46
+    r 50 -0.95 0.95 0.2 | -2.53 0.05 -2.53 0.25; -2.15 0.05 -2.15 0.46
+    b 50 -0.73 -0.1 -2.5 -0.47 0.3 -0.5 0.02
+    b 50 0.47 -0.1 -2.5 0.73 0.3 -0.5 0.02
+    b 42 -0.2 -0.12 -1.0 0.2 0.18 -0.5 0.03
+    y 47 0 -1.45 | 0.3 0.46; 0.5 0.46; 0.53 0.4; 0.53 0
+    b 42 -1.84 -0.1 -1.0 -1.75 0.5 5.2 0.02
+    b 42 1.75 -0.1 -1.0 1.84 0.5 5.2 0.02
+    b 39 -1.84 -0.1 5.15 -1.62 0.65 5.7 0.04
+    b 39 1.62 -0.1 5.15 1.84 0.65 5.7 0.04
+    x 46 0.31 1.73 | 1.75 0.18; 1.86 0.18; 1.86 0.5; 1.9 0.54; 2.0 0.54; 2.17 0.32; 2.17 0
+    x 46 1.38 3.0 | -1.83 0; -1.82 0.36; -1.75 0.38
+    x 46 1.97 0.47 | -1.82 0; -1.81 0.34; -1.75 0.36
+    r 34 -1.63 1.63 0.18 | 3.0 0 3.0 2.24; 5.7 0.14 5.6 2.22; 6.2 0.18 6.25 2.16; 6.6 0.5 6.55 2.04; 6.72 0.7 6.76 1.82; 6.86 1.2 6.85 1.5
+    r 49 -0.21 0.21 0.02 | 3.9 2.1 3.9 2.27; 6.3 2.0 6.3 2.2
+    """
+}
+
+fn figures(s: str) -> Vec<f32> {
+    let o: Vec<f32> = []
+    for w in s.split(" ") { if w.len() > 0 { o.push((std.num.parse_f64(w) ?? 0.0).to_f32()) } }
+    o
+}
+
+/// One corner, in centimetres. `u` and `v` are only used by round things, measured from their middle.
+fn dot(mut o: Vec<f32>, p: V3, n: V3, u: f32, v: f32, mat: f32) { for x in [p.x * 0.01, p.y * 0.01, p.z * 0.01, n.x, n.y, n.z, u, v, mat] { o.push(x) } }
+
+fn sheet4(mut o: Vec<f32>, c: [V3; 4], n: [V3; 4], mat: f32) { for i in [0u64, 1, 2, 0, 2, 3] { dot(mut o, c[i], n[i], 0.0, 0.0, mat) } }
+
+fn flat4(mut o: Vec<f32>, a: V3, b: V3, c: V3, d: V3, n: V3, mat: f32) { sheet4(mut o, [a, b, c, d], [n, n, n, n], mat) }
+
+/// A point `e` along the thickness of a flat shape, and `p` on its face.
+fn on_face(p: V3, e: f32, thick_z: bool) -> V3 { if thick_z { v3(p.x, p.y, e) } else { v3(e, p.y, p.x) } }
+
+/// A flat shape between two edges, with its rim bevelled.
+fn ribbon(mut o: Vec<f32>, mat: f32, e0: f32, e1: f32, bevel: f32, n: Vec<f32>, thick_z: bool, by: V3) {
+    let k = n.len() / 4
+    if k < 2 { return }
+    // Round the outside: up one edge, back down the other. `x` is the sideways place, `y` the height.
+    let rim: Vec<V3> = []
+    for i in 0..k { rim.push(v3(n[i * 4], n[i * 4 + 1], 0.0)) }
+    for i in 0..k { rim.push(v3(n[(k - 1 - i) * 4 + 2], n[(k - 1 - i) * 4 + 3], 0.0)) }
+    let m = rim.len()
+    let area: f32 = 0.0
+    for i in 0..m { area += rim[i].x * rim[(i + 1) % m].y - rim[(i + 1) % m].x * rim[i].y }
+    let way: f32 = if area > 0.0 { 1.0 } else { -1.0 }
+    let out: Vec<V3> = []
+    for i in 0..m {
+        let d = rim[(i + 1) % m].sub(rim[i])
+        out.push(if d.len() < 0.0001 { v3(0.0, 0.0, 0.0) } else { v3(d.y * way, -d.x * way, 0.0).norm() })
+    }
+    let tight: Vec<V3> = []
+    for i in 0..m {
+        let a = out[(i + m - 1) % m]
+        let b = out[i]
+        if a.len() < 0.5 { a = b }
+        if b.len() < 0.5 { b = a }
+        tight.push(rim[i].sub(a.add(b).mul(bevel / fmax(0.35, 1.0 + a.dot(b)))))
+    }
+    for i in 0..m {
+        if out[i].len() < 0.5 { continue }
+        let j = (i + 1) % m
+        let side = on_face(out[i], 0.0, thick_z)
+        flat4(mut o, on_face(rim[i], e0 + bevel, thick_z).add(by), on_face(rim[j], e0 + bevel, thick_z).add(by), on_face(rim[j], e1 - bevel, thick_z).add(by), on_face(rim[i], e1 - bevel, thick_z).add(by), side, mat)
+        if bevel <= 0.0 { continue }
+        for s in [0u32, 1] {
+            let at = if s == 0 { e0 } else { e1 }
+            let back = if s == 0 { e0 + bevel } else { e1 - bevel }
+            let tilt = on_face(out[i], if s == 0 { -1.0 } else { 1.0 }, thick_z).norm()
+            // `u` is 1 on a bevel, where the paint wears off first.
+            let c = [on_face(rim[i], back, thick_z), on_face(rim[j], back, thick_z), on_face(tight[j], at, thick_z), on_face(tight[i], at, thick_z)]
+            for x in [0u64, 1, 2, 0, 2, 3] { dot(mut o, c[x].add(by), tilt, 1.0, 0.0, mat) }
+        }
+    }
+    for s in [0u32, 1] {
+        let at = if s == 0 { e0 } else { e1 }
+        let face = on_face(v3(0.0, 0.0, 0.0), if s == 0 { -1.0 } else { 1.0 }, thick_z)
+        for i in 0..k - 1 {
+            flat4(mut o, on_face(tight[i], at, thick_z).add(by), on_face(tight[i + 1], at, thick_z).add(by), on_face(tight[m - 2 - i], at, thick_z).add(by), on_face(tight[m - 1 - i], at, thick_z).add(by), face, mat)
+        }
+    }
+}
+
+fn on_axis(axis: u32, a: f32, b: f32, t: f32, c: f32, s: f32) -> V3 { match axis { 0 => v3(t, a + s, b + c), 1 => v3(a + c, t, b + s), _ => v3(a + c, b + s, t) } }
+
+/// Something turned on a lathe.
+fn turned(mut o: Vec<f32>, axis: u32, a: f32, b: f32, mat: f32, n: Vec<f32>, by: V3) {
+    let big: f32 = 0.001
+    for i in 0..n.len() / 2 { big = fmax(big, n[i * 2 + 1]) }
+    let seg: u32 = if big > 1.3 { 32 } else if big > 0.3 { 22 } else { 16 }
+    for i in 0..n.len() / 2 - 1 {
+        let t0 = n[i * 2]
+        let r0 = n[i * 2 + 1]
+        let t1 = n[i * 2 + 2]
+        let r1 = n[i * 2 + 3]
+        let l = fmax(0.00001, std.f32.sqrt((t1 - t0) * (t1 - t0) + (r1 - r0) * (r1 - r0)))
+        let nr = std.f32.abs(t1 - t0) / l
+        let na = (if t1 >= t0 { r0 - r1 } else { r1 - r0 }) / l
+        for s in 0..seg {
+            let w0 = s.to_f32() * 2.0 * PI / seg.to_f32()
+            let w1 = (s + 1).to_f32() * 2.0 * PI / seg.to_f32()
+            for q in [v3(w0, t0, r0), v3(w1, t0, r0), v3(w1, t1, r1), v3(w0, t0, r0), v3(w1, t1, r1), v3(w0, t1, r1)] {
+                let c = std.f32.cos(q.x)
+                let h = std.f32.sin(q.x)
+                dot(mut o, on_axis(axis, a, b, q.y, c * q.z, h * q.z).add(by), on_axis(axis, 0.0, 0.0, na, c * nr, h * nr), c * q.z / big, h * q.z / big, mat)
+            }
+        }
+    }
+}
+
+/// A round rod bent through points that all have the same x.
+fn bent(mut o: Vec<f32>, mat: f32, r: f32, n: Vec<f32>, by: V3) {
+    let k = n.len() / 3
+    let ps: Vec<V3> = []
+    for i in 0..k { ps.push(v3(n[i * 3], n[i * 3 + 1], n[i * 3 + 2])) }
+    let side = v3(1.0, 0.0, 0.0)
+    let ups: Vec<V3> = []
+    for i in 0..k {
+        let d = ps[if i + 1 < k { i + 1 } else { i }].sub(ps[if i > 0 { i - 1 } else { 0 }])
+        ups.push(d.cross(side).norm())
+    }
+    for i in 0..k - 1 { for s in 0u32..10 {
+        let c: [V3; 4] = [side; 4]
+        let m: [V3; 4] = [side; 4]
+        for j in 0u64..4 {
+            let w = (s + (if j == 1 || j == 2 { 1 } else { 0 })).to_f32() * 2.0 * PI / 10.0
+            let at = if j > 1 { i + 1 } else { i }
+            m[j] = side.mul(std.f32.cos(w)).add(ups[at].mul(std.f32.sin(w)))
+            c[j] = ps[at].add(m[j].mul(r)).add(by)
+        }
+        sheet4(mut o, c, m, mat)
+    } }
+}
+
+fn carve(mut o: Vec<f32>, rows: str, by: V3) {
+    for line in rows.split("\n") {
+        let l = line.trim()
+        if l.len() < 3 { continue }
+        let half = l.split("|")
+        let h = figures(half[0][1..half[0].len()])
+        let n: Vec<f32> = []
+        if half.len() > 1 { for x in figures(half[1].replace(";", " ")) { n.push(x) } }
+        match l[0..1] {
+            "r" => ribbon(mut o, h[0], h[1], h[2], h[3], n, false, by),
+            "R" => ribbon(mut o, h[0], h[1], h[2], h[3], n, true, by),
+            "b" => ribbon(mut o, h[0], h[1], h[4], h[7], [h[3], h[2], h[3], h[5], h[6], h[2], h[6], h[5]], false, by),
+            "x" => turned(mut o, 0, h[1], h[2], h[0], n, by),
+            "y" => turned(mut o, 1, h[1], h[2], h[0], n, by),
+            "z" => turned(mut o, 2, h[1], h[2], h[0], n, by),
+            _ => bent(mut o, h[0], h[1], n, by),
+        }
+    }
+}
+
+/// The cover over the working parts: rounded on top, sloping down at the back.
+fn cover(mut o: Vec<f32>) {
+    let half: [f32; 20] = [7.0, 1.6, 7.6, 1.55, 8.2, 1.47, 8.8, 1.38, 9.1, 1.24, 9.4, 1.05, 9.65, 0.83, 9.79, 0.58, 9.85, 0.3, 9.86, 0.0]
+    let back: Vec<f32> = [7.0, 1.58, 7.5, 1.6, 7.6, 2.36, 8.43, 2.9, 8.9, 3.2, 9.33, 3.6, 9.7, 4.0, 9.86, 4.5]
+    let at: Vec<V3> = []
+    for i in 0u64..10 { at.push(v3(-half[i * 2 + 1], half[i * 2], along(back, half[i * 2]))) }
+    for i in 1u64..10 { at.push(v3(half[19 - i * 2], half[18 - i * 2], along(back, half[18 - i * 2]))) }
+    let out: Vec<V3> = []
+    for i in 0..at.len() {
+        let d = at[if i + 1 < at.len() { i + 1 } else { i }].sub(at[if i > 0 { i - 1 } else { 0 }])
+        out.push(v3(-d.y, d.x, 0.0).norm())
+    }
+    let by = v3(0.06, 0.0, 0.0)
+    for i in 0..at.len() - 1 {
+        let a = at[i].add(by)
+        let b = at[i + 1].add(by)
+        sheet4(mut o, [a, b, v3(b.x, b.y, 22.0), v3(a.x, a.y, 22.0)], [out[i], out[i + 1], out[i + 1], out[i]], 31.0)
+    }
+    for i in 0u64..9 {
+        let a = at[i]
+        let b = at[i + 1]
+        // The slope curves, so each edge takes the way it faces from both sides of it.
+        let m = tilt(a, b)
+        let low = m.add(if i > 1 { tilt(at[i - 1], a) } else { m }).norm()
+        let high = m.add(if i < 8 { tilt(b, at[i + 2]) } else { m }).norm()
+        sheet4(mut o, [a.add(by), b.add(by), v3(-b.x, b.y, b.z).add(by), v3(-a.x, a.y, a.z).add(by)], [low, high, high, low], 31.0)
+    }
+}
+
+/// The way a strip running across the rifle faces, from its lower edge to its upper one.
+fn tilt(a: V3, b: V3) -> V3 { v3(0.0, b.z - a.z, a.y - b.y).norm() }
+
+/// Reads a curve given as height, place, height, place...
+fn along(n: Vec<f32>, y: f32) -> f32 {
+    let last = n.len() / 2 - 1
+    if y <= n[0] { return n[1] }
+    for i in 0..last { if y <= n[i * 2 + 2] {
+        let k = (y - n[i * 2]) / fmax(0.0001, n[i * 2 + 2] - n[i * 2])
+        return n[i * 2 + 1] + (n[i * 2 + 3] - n[i * 2 + 1]) * k
+    } }
+    n[last * 2 + 1]
+}
+
+const HOOD_X: f32 = 1.76
+const HOOD_TOP: f32 = 4.44
+const HOOD_ROUND: f32 = 0.24
+
+/// The painted hood: one sheet of metal bent over the top, cut to a curve behind and a slope in front.
+fn hood(mut o: Vec<f32>, by: V3) {
+    let rear: Vec<f32> = [-0.1, -1.0, 0.6, -1.0, 1.8, -0.85, 2.3, -0.78, 2.45, -0.64, 2.6, -0.5, 2.8, -0.36, 2.95, -0.27, 3.25, -0.15, 3.6, -0.1, 4.1, -0.1, 4.25, -0.13, 4.44, -0.19]
+    let front: Vec<f32> = [-0.1, 5.2, 0.65, 5.2, 0.9, 4.98, 1.8, 4.0, 2.3, 3.5, 2.6, 3.32, 3.3, 3.16, 4.1, 3.0, 4.44, 2.85]
+    let at: Vec<V3> = []
+    let out: Vec<V3> = []
+    for y in [-0.1f32, 0.6, 0.9, 1.35, 1.8, 2.3, 2.45, 2.6, 2.8, 2.95, 3.1, 3.25, 3.6, 4.1] {
+        at.push(v3(-HOOD_X, y, 0.0))
+        out.push(v3(-1.0, 0.0, 0.0))
+    }
+    for i in 0u32..7 {
+        let w = i.to_f32() * PI / 12.0
+        let n = v3(-std.f32.cos(w), std.f32.sin(w), 0.0)
+        at.push(v3(HOOD_ROUND - HOOD_X, HOOD_TOP - HOOD_ROUND, 0.0).add(n.mul(HOOD_ROUND)))
+        out.push(n)
+    }
+    let half = at.len()
+    for i in 0..half {
+        let j = half - 1 - i
+        at.push(v3(-at[j].x, at[j].y, 0.0))
+        out.push(v3(-out[j].x, out[j].y, 0.0))
+    }
+    for i in 0..at.len() - 1 {
+        let c: [V3; 4] = [at[i]; 4]
+        let n: [V3; 4] = [out[i]; 4]
+        let ic: [V3; 4] = [at[i]; 4]
+        let inward: [V3; 4] = [out[i]; 4]
+        for k in 0u64..4 {
+            let e = if k == 1 || k == 2 { i + 1 } else { i }
+            let z = along(if k < 2 { rear.clone() } else { front.clone() }, at[e].y)
+            c[k] = at[e].add(v3(0.0, 0.0, z)).add(by)
+            n[k] = out[e]
+            ic[k] = c[k].sub(out[e].mul(0.095))
+            inward[k] = out[e].mul(-1.0)
+        }
+        sheet4(mut o, c, n, 30.0)
+        sheet4(mut o, ic, inward, 32.0)
+        flat4(mut o, c[0], c[1], ic[1], ic[0], v3(0.0, 0.0, -1.0), 33.0)
+        flat4(mut o, c[3], c[2], ic[2], ic[3], v3(0.0, 0.0, 1.0), 33.0)
+    }
+}
+
+/// The black frame inside the hood, with a round-cornered hole to look through.
+fn window(mut o: Vec<f32>, by: V3) {
+    let hole: Vec<V3> = []
+    let out: Vec<V3> = []
+    for i in 0u32..4 {
+        let sx: f32 = if i == 0 || i == 3 { 1.0 } else { -1.0 }
+        let sy: f32 = if i < 2 { 1.0 } else { -1.0 }
+        let r: f32 = if sy > 0.0 { 0.14 } else { 0.4 }
+        let mid = v3(sx * (1.56 - r), if sy > 0.0 { 4.24 - r } else { 2.35 + r }, 0.0)
+        for k in 0u32..7 {
+            let w = (i.to_f32() + k.to_f32() / 6.0) * PI / 2.0
+            let n = v3(std.f32.cos(w), std.f32.sin(w), 0.0)
+            hole.push(mid.add(n.mul(r)))
+            out.push(n)
+        }
+    }
+    let m = hole.len()
+    for i in 0..m {
+        let j = (i + 1) % m
+        let a = hole[i]
+        let b = hole[j]
+        let c = b.add(out[j].mul(0.9))
+        let d = a.add(out[i].mul(0.9))
+        c = v3(clampf(c.x, -1.68, 1.68), clampf(c.y, 2.1, 4.36), 0.0)
+        d = v3(clampf(d.x, -1.68, 1.68), clampf(d.y, 2.1, 4.36), 0.0)
+        for z in [0.1f32, 2.5] {
+            let e = v3(0.0, 0.0, z).add(by)
+            flat4(mut o, a.add(e), b.add(e), c.add(e), d.add(e), v3(0.0, 0.0, if z < 1.0 { -1.0 } else { 1.0 }), 32.0)
+        }
+        let near = v3(0.0, 0.0, 0.1).add(by)
+        let far = v3(0.0, 0.0, 2.5).add(by)
+        sheet4(mut o, [a.add(near), b.add(near), b.add(far), a.add(far)], [out[i].mul(-1.0), out[j].mul(-1.0), out[j].mul(-1.0), out[i].mul(-1.0)], 32.0)
+    }
+}
+
+pub fn rifle_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    carve(mut o, rifle_rows(), v3(0.0, 0.0, 0.0))
+    cover(mut o)
+    carve(mut o, sight_rows(), SIGHT)
+    hood(mut o, SIGHT)
+    window(mut o, SIGHT)
+    o
+}
+
+/// A square, `right` and `up` from its middle to its sides.
+fn pane(mut o: Vec<f32>, at: V3, right: V3, up: V3, mat: f32) {
+    let n = right.cross(up).norm()
+    for k in [v3(-1.0, -1.0, 0.0), v3(-1.0, 1.0, 0.0), v3(1.0, 1.0, 0.0), v3(-1.0, -1.0, 0.0), v3(1.0, 1.0, 0.0), v3(1.0, -1.0, 0.0)] {
+        dot(mut o, at.add(right.mul(k.x)).add(up.mul(k.y)), n, k.x, k.y, mat)
+    }
+}
+
+/// What is seen through: the glass, then the reticle, 4 mm wide and floating in the hood as in the game.
+pub fn glass_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    pane(mut o, SIGHT.add(v3(0.0, 3.29, 2.45)), v3(1.58, 0.0, 0.0), v3(0.0, 0.98, 0.0), 40.0)
+    pane(mut o, SIGHT.add(v3(0.03, 3.3, 2.14)), v3(0.4, 0.0, 0.0), v3(0.0, 0.4, 0.0), 41.0)
+    o
+}
+
+pub fn flash_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    let at = v3(0.0, 5.7, 55.0)
+    pane(mut o, at, v3(9.0, 0.0, 0.0), v3(0.0, 9.0, 0.0), 54.0)
+    pane(mut o, at.add(v3(0.0, 0.0, 7.0)), v3(0.0, 0.0, 13.0), v3(0.0, 5.0, 0.0), 54.0)
+    pane(mut o, at.add(v3(0.0, 0.0, 7.0)), v3(0.0, 0.0, 13.0), v3(5.0, 0.0, 0.0), 54.0)
+    o
+}
+
+/// A bullet hole, facing forwards.
+pub fn mark_mesh() -> Vec<f32> {
+    let o: Vec<f32> = []
+    pane(mut o, v3(0.0, 0.0, 0.0), v3(2.6, 0.0, 0.0), v3(0.0, 2.6, 0.0), 57.0)
+    o
+}
+
+// ── How it is held ─────────────────────────────────────────────────────
+
+/// Where the rifle is from the eye: turned by `q`, then moved by `p`.
+@derive(Copy)
+pub struct Grip { pub p: V3, pub q: Q4 }
+
+/// `aim` runs from 0 at the hip to 1 on the sight, `low` is how far it is lowered to run or to be drawn,
+/// `punch` is the shove of a shot, and `bob` the sway of walking.
+pub fn grip_at(aim: f32, low: f32, punch: f32, bob: f32) -> Grip {
+    let down = low * (1.0 - aim)
+    let hip = euler_q(v3(0.65 + down * 24.0 - punch * 0.7, 2.04 - down * 14.0, 0.38))
+    let hip_at = v3(0.0735 + bob * 0.005, -0.1327 - std.f32.abs(bob) * 0.004 - down * 0.07, 0.1594 - punch * 0.02)
+    let eye = euler_q(v3(AIM_TIP, 0.0, 0.0))
+    let eye_at = AIM_EYE.by(eye).mul(-1.0).add(v3(bob * 0.0004, -std.f32.abs(bob) * 0.0003, -punch * 0.02))
+    let q = Q4 { x: hip.x + (eye.x - hip.x) * aim, y: hip.y + (eye.y - hip.y) * aim, z: hip.z + (eye.z - hip.z) * aim, w: hip.w + (eye.w - hip.w) * aim }
+    Grip { p: hip_at.add(eye_at.sub(hip_at).mul(aim)), q: q.norm() }
+}
+
+// ── What it looks like ─────────────────────────────────────────────────
+
+/// Materials 30 to 57. `q` is the place on the rifle in centimetres, `s` the same on the face being drawn,
+/// and `v` the place on something round, from its middle to its rim at 1.
+pub fn gun_fs() -> str {
+    """
+    vec3 chips(vec3 c,float w,vec2 s){
+      // Paint worn through to bare tan metal, with rust creeping out around it.
+      float n=fbm(s*1.1+3.)*.62+ns(s*6.)*.20+ns(s*17.)*.18,a=smoothstep(0.,.03,w-n),b=smoothstep(-.075,.0,w-n);
+      vec3 rust=mix(vec3(.15,.105,.08),vec3(.265,.17,.115),ns(s*6.+4.)),bare=mix(vec3(.28,.25,.205),vec3(.47,.43,.365),ns(s*9.));
+      return mix(mix(c,rust,b*.7),mix(bare,rust,smoothstep(.50,.68,ns(s*2.1+9.))),a);}
+    float hood_rear(float y){return y<2.3?mix(-1.,-.78,clamp((y-.6)/1.7,0.,1.)):-.1-.68*pow(clamp((3.6-y)/1.3,0.,1.),2.);}
+    float hood_front(float y){return y>2.6?mix(3.32,2.95,(y-2.6)/1.6):min(5.2,3.32+(2.6-y)*.97);}
+    vec3 cross_slot(vec2 v,float w,float t,vec3 on,vec3 off){
+      vec2 k=mat2(cos(t),-sin(t),sin(t),cos(t))*v;k=abs(k);float d=min(k.x,k.y),f=fwidth(d)+.01;
+      return mix(off,on,(1.-smoothstep(w-f,w+f,d))*(1.-smoothstep(.66,.74,max(k.x,k.y))));}
+    vec3 gun(vec2 v,inout float h,inout float gl){
+      vec3 q=lp*100.,a=abs(ln);vec2 s=a.x>.6?q.zy:a.y>.6?q.zx:q.xy;vec3 k=q-vec3(.05,9.71,7.31);
+      float n=fbm(s*.9),f=ns(s*7.),l=length(v);gl=.25;
+      if(mat==30.){
+        vec2 e=a.y>.6?vec2(k.z+.19,2.85-k.z):vec2(k.z-hood_rear(k.y),hood_front(k.y)-k.z);
+        float w=.49-.34*smoothstep(0.,.75,min(e.x,e.y))+.10*smoothstep(.35,0.,abs(abs(k.x)-1.6)+abs(k.y-4.3))+.07*(1.-smoothstep(.5,1.1,k.y));
+        vec3 c=vec3(.118,.155,.112)*(.72+.5*n+.12*f);gl=.14;
+        vec2 z=vec2(a.y>.6?k.x*1.3+9.:k.y,k.z+(k.x>0.?17.:0.));
+        if(k.x<-1.&&a.x>.6){
+          // The two screw holes on the left, ringed with bare metal.
+          float d1=length(k.zy-vec2(3.,1.38))-.60,t=clamp((1.97-k.y)/.87,0.,1.),d2=length(k.zy-vec2(mix(.47,.25,t),mix(1.97,1.1,t)))-mix(.58,.36,t),d=min(d1,d2);
+          w=max(w,.60-.9*max(d,0.)-.10*ns(k.zy*2.));
+          if(d<0.){h=-.0004;return vec3(.13,.125,.12)*(.6+.6*f);}
+        }
+        c=chips(c,w,z*.95);
+        if(k.x>1.&&a.x>.6){
+          // The warning label on the right, torn at one end.
+          vec2 b=abs(k.zy-vec2(.66,1.38));float r=ns(k.zy*9.)*.25*step(.66,k.z);
+          if(b.x<.47-r&&b.y<.2){float u=step(.5,fract(k.y*9.))*step(.35,ns(k.zy*vec2(16.,9.)));c=mix(vec3(.70,.64,.17),vec3(.30,.18,.06),u*.75);}
+          vec2 g=vec2((k.z+.45)*7.,(k.y-.93)/.15);
+          if(k.z>-.45&&k.z<3.55&&g.y>0.&&g.y<1.)c=mix(c,vec3(.36,.38,.35),.55*step(.45,ns(g*vec2(1.7,2.6)))*step(.15,fract(g.x)));
+        }
+        h=n*.0003;return c;
+      }
+      if(mat==31.){
+        float r=ns(vec2(dot(s,vec2(.83,.55))*.35,dot(s,vec2(-.55,.83))*16.)),t=ns(vec2(dot(s,vec2(.3,-.95))*.3,dot(s,vec2(.95,.3))*19.)+40.);
+        gl=.26;return vec3(.070,.072,.080)*(.72+.45*n+.08*f)+vec3(.06)*(smoothstep(.90,.99,r)+smoothstep(.93,.99,t))*ns(s*.6);}
+      if(mat==32.){gl=.12;return mix(vec3(.122,.113,.100),vec3(.19,.115,.09),smoothstep(.60,.80,n+.10*f)*.6)*(.8+.25*f);}
+      if(mat==33.){float e=abs(k.x)>1.55?k.y*sign(k.x):k.x+20.;return chips(vec3(.115,.145,.105)*(.75+.4*f),.33+.20*ns(vec2(e*1.1,3.)),vec2(e*2.3,(abs(k.x)>1.55?k.x:k.y)*2.3+k.z*.6)+5.);}
+      if(mat==34.){
+        gl=.13;float w=smoothstep(.82,.92,ns(s*vec2(6.,2.5)+2.))*smoothstep(.55,.75,ns(s*1.3));
+        vec3 c=mix(vec3(.056,.055,.066)*(.55+.85*n+.12*f),vec3(.20,.20,.215),w*.35);
+        if(k.z>3.4)c=chips(c,.33,s*.8);
+        if(a.z>.6&&k.z<0.){
+          // ON, and a corner mark, pressed into the plastic under the left button.
+          vec2 p=k.xy-vec2(-.685,.77),g=abs(k.xy-vec2(-.53,.77));float d=abs(length(p*vec2(1.25,1.))-.078)-.011;
+          d=min(d,max(abs(g.x-.045)-.011,g.y-.088));vec2 j=k.xy-vec2(-.53,.77);d=min(d,max(abs(dot(j,vec2(.89,.455)))-.011,g.y-.088));
+          vec2 m=k.xy-vec2(-.86,.84);d=min(d,min(max(abs(m.x)-.01,abs(m.y)-.07),max(abs(m.x-.035)-.045,abs(m.y+.07)-.01)));
+          c=mix(c,vec3(.135,.13,.14),.7*(1.-smoothstep(-.004,.006,d)));
+        }
+        return c;}
+      if(mat==35.){
+        // The ledge under the window: scraped to bright metal in the middle.
+        float w=ns(vec2(k.x*5.,k.y*16.+k.z*5.))*.45+ns(vec2(k.x*17.,k.z*15.+k.y*30.))*.55,m=smoothstep(1.35,.25,abs(k.x-.15));
+        return mix(mix(vec3(.13,.115,.10),vec3(.25,.155,.115),smoothstep(.38,.5,w)*m),vec3(.43,.415,.39),smoothstep(.54,.66,w)*m)*(.8+.3*f);}
+      if(mat==36.){
+        float e=1.;vec2 b=abs(k.xy-vec2(sign(k.x)*.84,1.225));if(abs(k.x)>.4){e=min(.36-b.x,.225-b.y);}
+        vec3 c=vec3(.33,.285,.18)*(.50+.62*n+.16*f)*(.62+.38*smoothstep(0.,.09,e));
+        // Arrows pressed into the two square buttons: up on the left, down on the right.
+        float y=(k.y-1.225)*-sign(k.x),x=abs(abs(k.x)-.84);
+        if(abs(k.x)>.4&&a.z>.6&&((y>0.&&y<.14&&x<.14-y)||(y<=0.&&y>-.13&&x<.055)))c*=.82;
+        gl=.22;return c;}
+      if(mat==37.||mat==38.){
+        float g=fbm(vec2(s.x*.35+ns(s*.5),s.y*3.2+ns(s*.7)))*1.05,d=ns(vec2(s.x*1.1,s.y*17.));gl=.12;
+        if(mat==38.)g=fbm(vec2(s.x*.6,s.y*2.8+ns(s)*1.6))*1.05;
+        vec3 c=mat==37.?mix(vec3(.40,.21,.085),vec3(.68,.40,.18),g):mix(vec3(.34,.16,.07),vec3(.58,.31,.15),g);
+        return c*(.88+.16*d)*(1.-.45*smoothstep(.80,.95,ns(vec2(s.x*.35,s.y*3.+7.))));}
+      if(mat==39.){float w=ns(s*vec2(7.,9.))*.5+ns(s*19.)*.5,e=v.x;
+        return mix(vec3(.115,.112,.11)*(.8+.3*f),vec3(.66,.65,.635),max(smoothstep(.72,.80,w)*.35,smoothstep(.3,.5,e)*smoothstep(.30,.48,w)));}
+      if(mat==42.)return mix(vec3(.155,.132,.105),vec3(.28,.25,.20),smoothstep(.84,.92,ns(s*vec2(3.,11.)))*.5)*(.85+.22*f);
+      if(mat==43.){float w=smoothstep(.30,.42,ns(v*4.+3.));vec3 c=cross_slot(v,.19,.72,vec3(.05),mix(vec3(.09),vec3(.68,.67,.64),w));return mix(c,vec3(.07),smoothstep(.80,.90,l));}
+      if(mat==44.)return mix(vec3(.065,.065,.07),vec3(.34),smoothstep(.07,.03,abs(l-.40)));
+      if(mat==45.){if(l>.66)return vec3(.075,.073,.078)*(.7+.7*ns(v*6.));
+        float w=smoothstep(.50,.66,ns(v*8.+k.x*3.));vec3 c=mix(vec3(.088,.066,.06),vec3(.16,.105,.085),ns(v*9.));c=cross_slot(v*1.5,.25,.70+k.x*.25,mix(c,vec3(.56,.545,.52),w*(k.x>0.?.95:.5)),c);return cross_slot(v*1.5,.13,.70+k.x*.25,vec3(.045),c);}
+      if(mat==46.){float t=k.x>0.?.30:k.z>1.8?-1.1:.25;vec2 r=mat2(cos(t),-sin(t),sin(t),cos(t))*v;float w=ns(v*5.+k.z*4.);
+        vec3 c=mix(vec3(.095,.093,.10),vec3(.66,.65,.63),smoothstep(.62,.72,w)*(1.-smoothstep(.7,.95,l)));return mix(c,mix(vec3(.60,.59,.57),vec3(.10),smoothstep(.5,.7,ns(v*9.))),step(abs(r.y),.13)*step(l,.86));}
+      if(mat==47.){float w=ns(s*4.+1.);vec3 c=mix(vec3(.16,.13,.10),vec3(.40,.20,.11),w*.9)*(.7+.5*f);if(k.y<1.&&k.y>.2&&k.z<-.8)c=mix(vec3(.24,.205,.15)*(.7+.4*f),vec3(.05),step(abs(v.x),.13));return c;}
+      if(mat==48.){
+        // The smiley sticker on the receiver.
+        float e=min(length((v-vec2(-.33,.30))*vec2(1.5,1.)),length((v-vec2(.33,.30))*vec2(1.5,1.))),m=abs(length(v-vec2(0.,.12))-.62);
+        vec3 c=vec3(.70,.68,.17)*(.8+.3*f);return mix(c,vec3(.06),max(step(e,.17),max(step(m,.06)*step(v.y,-.12),step(.93,l))));}
+      if(mat==49.){float w=ns(vec2(k.z*4.,k.x*14.));return mix(vec3(.10,.19,.075)*(.7+.5*f),vec3(.68,.69,.66),max(smoothstep(.75,.82,w)*.7,smoothstep(.15,.19,abs(k.x)+.05*w)));}
+      if(mat==50.)return vec3(.115)*(.85+.3*n);
+      if(mat==51.){float r=ns(vec2(q.z*3.+ns(q.zy)*2.,q.y*.5));h=r*.0006;return vec3(.30,.47,.76)*(.72+.34*r)+.10*smoothstep(.8,.92,r);}
+      if(mat==52.){float w=smoothstep(.66,.76,fbm(s*.5)+.15*f);return mix(vec3(.80,.22,.15)*(.85+.2*n),vec3(.33,.27,.26),w*.7);}
+      if(mat==53.){float r=ns(vec2(dot(s,vec2(.8,.6))*.5,dot(s,vec2(-.6,.8))*9.));h=r*.0005;gl=.5;return vec3(.40,.45,.50)*(.78+.3*n)+.22*smoothstep(.86,.94,r);}
+      // The target dummy: sacking tied with rope, with a bullseye on its chest and another on its face.
+      if(mat==55.){
+        vec2 w=abs(fract(v*110.)-.5);h=(w.x+w.y)*.002;gl=.02;
+        vec3 c=mix(vec3(.50,.40,.26),vec3(.70,.59,.41),ns(v*23.))*(.80+.28*ns(v*vec2(140.,60.)))*(.85+.25*ns(v*6.));
+        float y=lp.y,t=min(min(abs(y-1.515),abs(y-1.03)),min(abs(y-.12)+step(.3,abs(lp.x)),abs(y-.895)+step(abs(lp.x),.23)));
+        c=mix(vec3(.30,.21,.12)*(.7+.5*step(.5,fract(y*90.+atan(lp.z,lp.x)*3.))),c,smoothstep(.013,.016,t));
+        if(ln.z>.15){
+          float d=length(lp.xy-vec2(0.,1.27))/.135,g=length(lp.xy-vec2(0.,1.655))/.072,u=min(d,g),p=step(.28,ns(lp.xy*60.));
+          if(u<1.)c=mix(c,fract(u*2.5+.1)<.5||u<.2?vec3(.085,.08,.075):vec3(.82,.79,.72),p*.9);
+        }
+        return c;}
+      return vec3(.5);}
+
+    """
+}
+
+/// The see-through parts, which skip the light: glass, the reticle, the flash of a shot, and bullet holes.
+pub fn clear_fs() -> str {
+    """
+    if(mat==40.){float e=max(abs(tuv.x),abs(tuv.y));o=vec4(mix(vec3(.30,.42,.34),vec3(.62,.74,.72),smoothstep(.25,.0,abs(tuv.x*.7+tuv.y-.25))*.5),.055+.04*smoothstep(.8,1.,e));return;}
+    if(mat==41.){
+      // A ring, a dot, and four ticks outside the ring: sizes as in the game, where the whole thing is 4 mm wide.
+      vec2 k=abs(tuv)*1.;float l=length(k),w=max(fwidth(tuv.x),.002),z=.5;
+      float d=min(abs(l-.4121)-.0186,l-.0195),t=max(min(k.x,k.y)-.0195,abs(max(k.x,k.y)-.461)-.0303);d=min(d,t)-w*.30;
+      float a=1.-smoothstep(-w*z,w*z,d),b=exp(-max(d,0.)*17.)*.34*(1.-smoothstep(.62,1.,l));
+      o=vec4(mix(vec3(1.,.05,.04),vec3(1.,.13,.11),a),max(a,b));return;}
+    if(mat==54.){float t=atan(tuv.y,tuv.x),l=length(tuv),s=fract(TIME*37.)*6.,r=.35+.45*ns(vec2(t*1.6+s,s))+.25*pow(abs(cos(t*2.5+s)),6.);
+      o=vec4(mix(vec3(1.,.55,.15),vec3(1.,.95,.75),smoothstep(.5,.0,l/r)),(1.-smoothstep(r*.15,r,l))*.85);return;}
+    if(mat==57.){float l=length(tuv)+(ns(tuv*5.+wp.xy*40.)-.5)*.4;o=vec4(mix(vec3(.02),vec3(.34,.31,.27),smoothstep(.30,.48,l)),(1.-smoothstep(.55,.95,l))*.9);return;}
+
+    """
+}

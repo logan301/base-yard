@@ -190,7 +190,7 @@
   ex.__wasm_call_ctors?.();
   resetGl();
   game = call('by_boot');
-  for (const ks of [['set3', 'set2'], ['base3', 'base2'], ['belt3']]) { const k = ks.find(get); if (k) call('by_load', game, k, get(k)); }
+  for (const ks of [['set3', 'set2'], ['base3', 'base2'], ['belt4', 'belt3'], ['dummies']]) { const k = ks.find(get); if (k) call('by_load', game, k, get(k)); }
 
   view.addEventListener('webglcontextlost', (e) => e.preventDefault());
   view.addEventListener('webglcontextrestored', () => { resetGl(); call('by_regpu', game); });

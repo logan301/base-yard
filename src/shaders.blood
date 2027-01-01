@@ -68,9 +68,14 @@ fn vs_body() -> str {
     layout(location=4) in vec4 a;
     layout(location=5) in vec4 c;
     layout(location=6) in vec4 b;
-    vec3 turn(vec3 v){return v+2.*cross(c.xyz,cross(c.xyz,v)+c.w*v);}
+    vec3 spin(vec3 v,vec4 k){return v+2.*cross(k.xyz,cross(k.xyz,v)+k.w*v);}
+    vec3 turn(vec3 v){return spin(v,c);}
     vec3 place(out vec3 nn){
       vec3 q=p; nn=n;
+      if(u[10].x>9.5){
+        // The rifle has its own grip: u[19] turns it, u[18] moves it.
+        q=spin(q,u[19])+u[18].xyz;nn=spin(nn,u[19]);nn=u[15].xyz*nn.x+u[16].xyz*nn.y+u[17].xyz*nn.z;
+        return EYE+u[15].xyz*q.x+u[16].xyz*q.y+u[17].xyz*q.z;}
       if(u[10].x>8.){
         // In hand: x right, y up, z forward from the eye. A swing tips it forwards and down.
         float w=u[10].y,k=sin(clamp((1.-w)*1.6,0.,1.)*3.14159)*step(.001,w),e=cos(k*.95),z=sin(k*.95);
@@ -107,12 +112,13 @@ pub fn main_vs() -> str {
       sp=mat4(u[4],u[5],u[6],u[7])*vec4(q+nn*.05,1.);
       gl_Position=mat4(u[0],u[1],u[2],u[3])*vec4(q,1.);
       if(u[10].x>8.)gl_Position.z=gl_Position.z*.05-gl_Position.w*.94;
+      if(u[10].x>9.5)gl_Position.xy*=u[18].w;
     }
     """])
 }
 
 pub fn main_fs() -> str {
-    glsl([glsl_noise(), main_fs_surface(), """
+    glsl([glsl_noise(), main_fs_surface(), gun_fs(), main_fs_pick(), """
     vec3 bump(vec3 N,float h,float k){
       vec3 dx=dFdx(wp),dy=dFdy(wp);float hx=dFdx(h)*k,hy=dFdy(h)*k;
       vec3 r1=cross(dy,N),r2=cross(N,dx);float det=dot(dx,r1);
@@ -133,8 +139,9 @@ pub fn main_fs() -> str {
         o=vec4(c*(.8+rim*.7+line*.25),.46+rim*.3+.05*sin(TIME*4.));
         return;
       }
+    """, clear_fs(), """
       float h=0.,gl=.12,glow=0.;
-      vec3 c=pow(surface(h,gl,glow),vec3(1.8));c=mix(vec3(dot(c,vec3(.3,.59,.11))),c,mat>=64.?.92:mat==9.||mat>=24.?.68:.82)*(mat==24.||mat==23.?.85:1.);
+      vec3 c=pow(surface(h,gl,glow),vec3(1.8));c=mix(vec3(dot(c,vec3(.3,.59,.11))),c,mat>=64.?.92:mat>=30.?1.:mat==9.||mat>=24.?.68:.82)*(mat==24.||mat==23.?.85:1.);
       float k=clamp(1.4-far*.045,0.,1.);
       N=bump(N,h,k);
       float sh=lit();if(u[10].x>8.)sh=max(sh,.45);
@@ -146,6 +153,8 @@ pub fn main_fs() -> str {
       if(inf.y>0.&&h1(floor(gl_FragCoord.xy))<inf.y*1.5)discard;
       vec3 H=normalize(SUN+V);
       float spec=pow(max(dot(N,H),0.),mix(8.,70.,gl))*gl*sh*2.2;
+      // Dark gun metal only shines at a glancing angle: seen straight on it stays dark.
+      if(mat>=30.&&mat<=50.){float g=.12+.88*pow(1.-max(dot(N,V),0.),4.);spec*=g;gl*=g;d*=.62;}
       vec3 col=c*(amb+vec3(2.05,1.75,1.36)*d)+vec3(1.,.86,.66)*spec;
       col+=c*skyc(reflect(-V,N))*gl*.45;
       if(mat==20.||mat==23.)col+=c*vec3(.9,.8,.3)*pow(max(dot(-V,SUN),0.),3.)*sh*.8;
@@ -250,9 +259,17 @@ fn main_fs_surface() -> str {
       if(s==6.){vec2 f=abs(fract(v/.055)-.5);float w=clamp(length(fwidth(v))*9.,.09,.45);if(max(f.x,f.y)<.5-w&&w<.4)discard;gl=.4;return q;}
       if(s==7.){float g=fbm(v*5.);h=g*.02;return q*(.6+.75*g);}
       h=n*.05;return q*(.55+.8*ns(v*26.));}
+
+    """
+}
+
+/// Which of them this is.
+fn main_fs_pick() -> str {
+    """
     vec3 surface(inout float h,inout float gl,inout float glow){
       vec2 v=tuv;gl=.06;
       if(mat>=64.)return paint(v,h,gl);
+      if(mat>=30.)return gun(v,h,gl);
       if(mat==0.)return twig(v,h);
       if(mat==1.)return bark(v,h);
       if(mat==2.)return straw(v,h);

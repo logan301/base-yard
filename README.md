@@ -8,7 +8,9 @@ Building plan, hammer, and 508 deployables. All 20 pieces from the wheel, five g
 - **E** opens doors, hatches and gates. Hold it to pick something up (most things need the hammer out, as in the game).
 - **Left Shift** held snaps deployables to walls, corners and each other. With **R** it flips L and U stairs.
 - **R** turns the piece in hand. With the hammer out it demolishes what you look at; on any other key, demolish works whatever you hold.
-- **N** is noclip. That key, the snapping key, the demolish key and six sound sliders are in the menu.
+- **T** stands a target dummy where you look, or takes away the one you look at. Up to 12, and they are saved with the base.
+- **6** is an assault rifle with a holosight, for testing peeks: hold right click to aim, left click to shoot. Shots stop at walls and go through openings.
+- **N** is noclip. That key, the snapping, demolish and target dummy keys and seven sound sliders are in the menu.
 
 ## How it's made
 

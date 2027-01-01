@@ -22,20 +22,22 @@
   <canvas id="view" tabindex="-1"></canvas>
   <div id="hud">
     <div id="cross"></div>
+    <svg id="hit" viewBox="-20 -20 40 40" aria-hidden="true"><path d="M-14-14-5-5M14-14 5-5M-14 14-5 5M14 14 5 5"/></svg>
     <div id="info"></div>
     <div id="wheel"></div>
     <div id="touch">
       <div id="stick"><b><i></i></b></div>
-      <div id="tops"><button data-a="bag">Inventory</button><button data-a="fly">Noclip</button><button data-a="pause">Menu</button></div>
+      <div id="tops"><button data-a="bag">Inventory</button><button data-a="dummy">Dummy</button><button data-a="fly">Noclip</button><button data-a="pause">Menu</button></div>
       <div id="pads">
         <button data-a="ring">Wheel</button>
+        <button data-a="aim">Aim</button>
         <button data-a="spin">Rotate</button>
         <button data-a="flip">Flip</button>
         <button data-a="pin">Snap</button>
         <button data-k="KeyE">Open</button>
         <button data-k="KeyC">Crouch</button>
         <button data-k="Space">Jump</button>
-        <button data-p="0" class="main"><span>Place</span><span>Hit</span></button>
+        <button data-p="0" class="main"><span>Place</span><span>Hit</span><span>Fire</span></button>
       </div>
     </div>
     <div id="bag">

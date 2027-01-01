@@ -688,3 +688,108 @@ test "sensitivity is written the way people type it" {
     assert short_num(12.34) == "12.34"
     assert short_num(old_sens(100.0)) == "0.93"
 }
+
+// ── Target dummies and the rifle ───────────────────────────────────────
+
+fn doll(x: f32, y: f32, z: f32) -> Dummy { Dummy { id: 1, p: v3(x, y, z), yaw: PI } }
+
+/// Fires one perfectly straight bullet and says what it did.
+fn bang(w: World, r: Rules, ds: Vec<Dummy>, eye: V3, at: V3) -> u32 {
+    let k = Gun.new()
+    k.shots.push(Bullet { p: eye, v: at.sub(eye).norm().mul(375.0), t: 0.0 })
+    for i in 0u32..40 {
+        let got = k.fly(w, r, ds, 0.0167)
+        if got != HIT_NONE { return got }
+    }
+    HIT_NONE
+}
+
+test "a dummy is hit where it is hit, and missed beside it" {
+    let r = blocks()
+    let w = World.new()
+    let y = land(0.0, 8.0)
+    let ds: Vec<Dummy> = [doll(0.0, y, 8.0)]
+    let eye = v3(0.0, y + 1.5, 0.0)
+    assert bang(w, r, ds, eye, v3(0.0, y + 1.66, 8.0)) == HIT_HEAD
+    assert bang(w, r, ds, eye, v3(0.0, y + 1.2, 8.0)) == HIT_BODY
+    assert bang(w, r, ds, eye, v3(0.11, y + 0.3, 8.0)) == HIT_BODY
+    assert bang(w, r, ds, eye, v3(0.0, y + 0.3, 8.0)) == HIT_NONE
+    assert bang(w, r, ds, eye, v3(0.5, y + 1.2, 8.0)) == HIT_NONE
+    assert bang(w, r, ds, eye, v3(0.0, y + 1.9, 8.0)) == HIT_NONE
+}
+
+test "bullets go through a window and not through a wall" {
+    let r = blocks()
+    let eye = v3(0.0, 2.1, 0.0)
+    for k in [K_WINDOW, K_WALL] {
+        let w = slab_world(r)
+        assert put(mut w, r, k, eye, v3(0.0, 1.6, 1.5)) != NOBODY
+        let ds: Vec<Dummy> = [doll(0.0, 0.65, 6.0)]
+        let got = bang(w, r, ds, eye, v3(0.0, 1.95, 6.0))
+        if k == K_WINDOW { assert got != HIT_NONE } else { assert got == HIT_NONE }
+    }
+}
+
+test "a dummy goes on the floor looked at, or at the foot of a wall" {
+    let r = blocks()
+    let w = slab_world(r)
+    let eye = v3(0.0, 2.1, 0.0)
+    assert put(mut w, r, K_WALL, eye, v3(0.0, 1.6, 1.5)) != NOBODY
+    let at = v3(0.0, 0.0, 0.0)
+    assert dummy_spot(w, r, eye, v3(0.0, -1.0, 0.3).norm(), 100.0, mut at)
+    assert near(at.y, 0.6)
+    assert dummy_spot(w, r, eye, v3(0.0, 0.0, 1.0), 100.0, mut at)
+    assert near(at.y, 0.6)
+    assert at.z < 1.3 && at.z > 0.9
+    assert dummy_spot(w, r, eye, v3(0.0, -0.3, -1.0).norm(), 100.0, mut at)
+    assert near(at.y, land(at.x, at.z))
+    assert !dummy_spot(w, r, eye, v3(0.0, 1.0, -0.2).norm(), 100.0, mut at)
+    // Without the foundation there is only the ground.
+    assert near(floor_under(World.new(), r, v3(0.0, 0.9, 0.0)), land(0.0, 0.0))
+}
+
+test "dummies survive being saved" {
+    let ds = read_dummies("1500,600,-2250,3140,0,0,8000,-500,")
+    assert ds.len() == 2
+    assert near(ds[0].p.x, 1.5) && near(ds[0].p.z, -2.25) && near(ds[0].yaw, 3.14)
+    assert ds[1].id == 2 && near(ds[1].yaw, -0.5)
+    assert read_dummies("").len() == 0
+    assert read_dummies("nonsense,1,2").len() == 0
+}
+
+test "aiming puts the reticle in the middle of the view" {
+    let k = grip_at(1.0, 0.0, 0.0, 0.0)
+    // The middle of the reticle, in the rifle's own space.
+    let p = v3(0.0008, 0.1301, 0.0945).by(k.q).add(k.p)
+    assert p.z > 0.31 && p.z < 0.33
+    assert std.f32.abs(p.x) < 0.0002
+    assert std.f32.abs(p.y) < 0.0002
+}
+
+test "the kick climbs, then comes back down" {
+    let k = Gun.new()
+    let me = Player { p: v3(0.0, 0.0, 0.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: 0.0, ground: true, tall: 1.8, free: false, rest: 0.0, ladder: false }
+    k.up = 1.0
+    for i in 0u32..5 {
+        k.shoot(me.eye(), me.dir(), i)
+        for j in 0u32..8 {
+            k.since += 0.0167
+            k.sway(mut me, 0.0167)
+        }
+    }
+    assert me.pitch > rad(8.0) && me.pitch < rad(14.0)
+    assert me.yaw > 0.0
+    for j in 0u32..120 {
+        k.since += 0.0167
+        k.sway(mut me, 0.0167)
+    }
+    assert std.f32.abs(me.pitch) < 0.002 && std.f32.abs(me.yaw) < 0.002
+}
+
+test "the rifle, its sight and the dummy have their shapes" {
+    for m in [rifle_mesh(), glass_mesh(), flash_mesh(), dummy_mesh(), mark_mesh()] {
+        assert m.len() > 0
+        assert m.len() % 27 == 0
+        for x in m { assert std.f32.is_finite(x) }
+    }
+}

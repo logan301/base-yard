@@ -42,6 +42,11 @@ pub const X_ROCK: u32 = 127
 pub const X_GRASS: u32 = 128
 pub const X_PLAN: u32 = 129
 pub const X_HAMMER: u32 = 130
+pub const X_DUMMY: u32 = 131
+pub const X_RIFLE: u32 = 132
+pub const X_GLASS: u32 = 133
+pub const X_FLASH: u32 = 134
+pub const X_MARK: u32 = 135
 
 pub fn bytes(s: str) -> Vec<u8> { std.bytes.of_str(s) }
 
@@ -215,11 +220,17 @@ pub fn boot_gpu() needs { Host } {
     Host.mesh(X_GRASS, grass_mesh())
     Host.mesh(X_PLAN, plan_mesh())
     Host.mesh(X_HAMMER, hammer_mesh())
+    Host.mesh(X_DUMMY, dummy_mesh())
+    Host.mesh(X_RIFLE, rifle_mesh())
+    Host.mesh(X_GLASS, glass_mesh())
+    Host.mesh(X_FLASH, flash_mesh())
+    Host.mesh(X_MARK, mark_mesh())
     let one: Vec<f32> = []
     push_inst(mut one, v3(0.0, 0.0, 0.0), 0.0, STILL, 1.0, 0.0, 0.0, 0.0)
     Host.inst(X_LAND, one)
     Host.inst(X_PLAN, one)
     Host.inst(X_HAMMER, one)
+    for i in [X_RIFLE, X_GLASS, X_FLASH] { Host.inst(i, one) }
     Host.inst(X_TREE, scatter(170, 62.0, 170.0, 1, 0.8, 1.7))
     Host.inst(X_ROCK, scatter(46, 50.0, 150.0, 900, 0.4, 2.2))
 }

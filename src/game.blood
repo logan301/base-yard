@@ -25,6 +25,9 @@ const S_METAL_DOOR: u32 = 27
 const S_ROLL: u32 = 29
 const S_PICK: u32 = 30
 const S_LOCK: u32 = 31
+const S_SHOT: u32 = 32
+const S_HITMARK: u32 = 33
+const S_HEADSHOT: u32 = 34
 
 /// The sound sliders: everything, then one per kind of sound.
 pub const V_ALL: u64 = 0
@@ -33,9 +36,10 @@ pub const V_TOOLS: u64 = 2
 pub const V_BREAK: u64 = 3
 pub const V_THINGS: u64 = 4
 pub const V_SCREEN: u64 = 5
+pub const V_RIFLE: u64 = 6
 
 fn channel(id: u32) -> u64 {
-    if id < S_FAIL { V_BUILD } else if id < S_OPEN { V_TOOLS } else if id < S_BREAK { V_SCREEN } else if id < S_SET_WOOD { V_BREAK } else { V_THINGS }
+    if id < S_FAIL { V_BUILD } else if id < S_OPEN { V_TOOLS } else if id < S_BREAK { V_SCREEN } else if id < S_SET_WOOD { V_BREAK } else if id < S_SHOT { V_THINGS } else { V_RIFLE }
 }
 
 /// How far the hammer reaches: to use its wheel, and to hit.
@@ -88,12 +92,13 @@ pub struct Game {
     /// How fast a finger turns the view, in percent.
     pub swipe: f32
     pub fov: f32
-    pub vols: [f32; 6]
+    pub vols: [f32; 7]
     pub snap: u32
     pub fly_key: str
     pub snap_key: str
     pub demo_key: str
-    /// Which key is being chosen: 1 noclip, 2 snapping, 3 demolish.
+    pub dummy_key: str
+    /// Which key is being chosen: 1 noclip, 2 snapping, 3 demolish, 4 target dummy.
     pub asking: u32
     pub note: str
     pub time: f32
@@ -104,6 +109,8 @@ pub struct Game {
     /// Every tuft of grass, and whether some must be hidden under new foundations.
     pub grass: Vec<f32>
     pub mow: bool
+    /// The base changed: see what became of the dummies and the bullet holes.
+    pub tidy: bool
     pub ui: Vec<str>
     /// The inventory: whether it is open, its tab, what is typed in the search box, and the item under the mouse.
     pub bag: bool
@@ -125,6 +132,11 @@ pub struct Game {
     pub pin: bool
     /// Which on-screen buttons have a use right now, as last told to the page.
     pub pads: u32
+    pub dummies: Vec<Dummy>
+    pub gun: Gun
+    /// What the page was last told about the crosshair: 1 looking through the sight, 2 a hit, 4 on the head.
+    pub cross: u32
+    pub gun_pic: bool
 }
 
 pub fn Game.new() -> Game {
@@ -133,15 +145,15 @@ pub fn Game.new() -> Game {
     Game {
         rules: move r, world: World.new()
         me: Player { p: v3(0.0, land(0.0, -6.0), -6.0), v: v3(0.0, 0.0, 0.0), yaw: 0.0, pitch: -0.12, ground: true, tall: 1.8, free: false, rest: 0.0, ladder: false }
-        open: true, begun: false, sure: 0, news: "", slot: 0, belt: Vec.filled<u32>(BELT, BLOCK), plan_kind: 0, flipped: false, turns: 0
+        open: true, begun: false, sure: 0, news: "", slot: 0, belt: [BLOCK, BLOCK, BLOCK, BLOCK, BLOCK, RIFLE], plan_kind: 0, flipped: false, turns: 0
         aim: NO_AIM, good: NO_AIM, hover: NO_HIT
         ring: false, ring_x: 0.0, ring_y: 0.0, ring_sel: 0, acts: [], on: 0
         keys: [], stick_x: 0.0, stick_z: 0.0, falling: [], swing: 0.0, hit_due: false, bob: 0.0, walked: 0.0
-        sens: 1.0, swipe: 100.0, fov: 90.0, vols: [70.0, 100.0, 100.0, 100.0, 100.0, 100.0], snap: 2, fly_key: "KeyN", snap_key: "ShiftLeft", demo_key: "KeyR", asking: 0, note: ""
-        time: 0.0, rolls: 0, toast: "", toast_t: 0.0, save_t: 0.0, grass: scatter(5200, 0.0, 52.0, 2000, 0.7, 1.5), mow: true
+        sens: 1.0, swipe: 100.0, fov: 90.0, vols: [70.0, 100.0, 100.0, 100.0, 100.0, 100.0, 60.0], snap: 2, fly_key: "KeyN", snap_key: "ShiftLeft", demo_key: "KeyR", dummy_key: "KeyT", asking: 0, note: ""
+        time: 0.0, rolls: 0, toast: "", toast_t: 0.0, save_t: 0.0, grass: scatter(5200, 0.0, 52.0, 2000, 0.7, 1.5), mow: true, tidy: false
         ui: Vec.filled<str>(U_COUNT, "?"), bag: false, tab: 0, find: "", over: BLOCK, pics: move pics, want: [], meshes: []
         press: false, press_t: 0.0, press_at: v3(0.0, 0.0, 0.0), use_t: -1.0, use_id: 0
-        touch: false, pin: false, pads: 0
+        touch: false, pin: false, pads: 0, dummies: [], gun: Gun.new(), cross: 0, gun_pic: false
     }
 }
 
@@ -171,6 +183,8 @@ fn Game.let_go(mut g: Game) {
     g.press = false
     g.press_t = 0.0
     g.use_t = -1.0
+    g.gun.aim = false
+    g.gun.fire = false
     g.keys.clear()
     g.stick_x = 0.0
     g.stick_z = 0.0
@@ -202,7 +216,10 @@ fn Game.pack(mut g: Game, open: bool) needs { Host } {
 
 // ── What is in hand ────────────────────────────────────────────────────
 
-pub fn Game.has_piece(g: Game) -> bool { g.slot == 0 || (g.slot > 1 && g.belt[g.slot.to_u64()] != BLOCK) }
+pub fn Game.has_piece(g: Game) -> bool { g.slot == 0 || (g.slot > 1 && g.belt[g.slot.to_u64()] != BLOCK && !g.armed()) }
+
+/// Whether the rifle is out.
+pub fn Game.armed(g: Game) -> bool { g.slot > 1 && g.belt[g.slot.to_u64()] == RIFLE }
 
 pub fn Game.hand(g: Game) -> Hand {
     let shift = g.held(g.snap_key)
@@ -220,6 +237,7 @@ fn Game.changed(mut g: Game) {
     g.good.show = false
     g.save_t = 0.5
     g.mow = true
+    g.tidy = true
 }
 
 fn Game.body(g: Game) -> Body { Body { eye: g.me.eye(), dir: g.me.dir(), feet: g.me.p, tall: g.me.tall, free: g.me.free } }
@@ -473,16 +491,18 @@ fn Game.choose(mut g: Game, i: u64) needs { Host } {
 
 fn Game.keep_belt(g: Game) needs { Host } {
     let s = ""
-    for i in 2..BELT { s.push("${if g.belt[i] == BLOCK { "" } else { g.rules.items[g.belt[i].to_u64()].code.clone() }},") }
-    Host.save(bytes("belt3"), bytes(s))
+    for i in 2..BELT { s.push("${if g.belt[i] == BLOCK { "" } else if g.belt[i] == RIFLE { "rifle.ak" } else { g.rules.items[g.belt[i].to_u64()].code.clone() }},") }
+    Host.save(bytes("belt4"), bytes(s))
 }
 
 /// Puts an item in a belt slot. The first two always hold the plan and the hammer.
 fn Game.give(mut g: Game, item: u32, slot: u64) needs { Host } {
-    if slot < 2 || slot >= BELT || (item != BLOCK && item.to_u64() >= g.rules.items.len()) { return }
+    if slot < 2 || slot >= BELT || (item != BLOCK && item != RIFLE && item.to_u64() >= g.rules.items.len()) { return }
     g.belt[slot] = item
     g.turns = 0
     g.good.show = false
+    g.gun.aim = false
+    g.gun.fire = false
     g.play(S_SELECT, 0.7, 0.0)
     g.keep_belt()
 }
@@ -525,6 +545,9 @@ fn Game.hold(mut g: Game, slot: u32) needs { Host } {
     g.press_t = 0.0
     g.good.show = false
     g.aim.show = false
+    g.gun.aim = false
+    g.gun.fire = false
+    g.gun.low = 1.0
     g.play(if slot == 0 { S_PLAN } else { S_HAMMER }, if slot > 1 { 0.5 } else { 1.0 }, 0.0)
 }
 
@@ -589,6 +612,9 @@ pub fn Game.action(mut g: Game, a: str) needs { Host } {
         "wipe" => {
             if g.sure == 1 {
                 g.world.clear()
+                g.dummies.clear()
+                g.gun.marks.clear()
+                g.keep_dummies()
                 g.changed()
                 g.menu(false)
             } else {
@@ -616,6 +642,8 @@ pub fn Game.action(mut g: Game, a: str) needs { Host } {
         "pick" => g.choose(n),
         "ring" => { if g.ring { g.close_ring() } else { g.open_ring() } }
         "use" => { if g.slot == 1 { g.strike() } else { g.begin_place() } }
+        "aim" => { if g.armed() { g.gun.aim = !g.gun.aim } }
+        "dummy" => g.dummy(),
         "spin" => g.spin(),
         "flip" => g.flip(),
         "pin" => {
@@ -669,11 +697,11 @@ fn Game.answer(mut g: Game, code: str) needs { Host } {
     }
     // Demolish may share R with rotate, and only snapping may share Left Shift with run.
     let used = (taken_key(code) && !(g.asking == 3 && code == "KeyR")) || (g.asking != 2 && code == "ShiftLeft")
-    if used || (g.asking != 1 && code == g.fly_key) || (g.asking != 2 && code == g.snap_key) || (g.asking != 3 && code == g.demo_key) {
+    if used || (g.asking != 1 && code == g.fly_key) || (g.asking != 2 && code == g.snap_key) || (g.asking != 3 && code == g.demo_key) || (g.asking != 4 && code == g.dummy_key) {
         g.note = "${key_name(code)} is already used"
         return
     }
-    match g.asking { 1 => { g.fly_key = code.clone() }, 2 => { g.snap_key = code.clone() }, _ => { g.demo_key = code.clone() } }
+    match g.asking { 1 => { g.fly_key = code.clone() }, 2 => { g.snap_key = code.clone() }, 3 => { g.demo_key = code.clone() }, _ => { g.dummy_key = code.clone() } }
     g.asking = 0
     g.note = ""
     g.keep_set()
@@ -704,6 +732,10 @@ pub fn Game.key(mut g: Game, code: str, down: bool) needs { Host } {
     }
     if code == g.fly_key {
         g.fly()
+        return
+    }
+    if code == g.dummy_key {
+        g.dummy()
         return
     }
     // On R, a piece in hand is turned instead.
@@ -761,7 +793,9 @@ pub fn Game.look(mut g: Game, dx: f32, dy: f32) needs { Host } {
         }
         return
     }
-    let k = if g.touch { g.swipe / 100.0 * 0.0022 } else { mouse_turn(g.sens, g.fov) }
+    // Looking through the sight narrows the view, so it also turns slower.
+    let k = if g.touch { g.swipe / 100.0 * 0.0022 * g.view() / g.fov } else { mouse_turn(g.sens, g.view()) }
+    g.gun.pull(dx * k, -dy * k)
     g.me.yaw += dx * k
     if g.me.yaw > PI { g.me.yaw -= 2.0 * PI }
     if g.me.yaw < -PI { g.me.yaw += 2.0 * PI }
@@ -775,6 +809,11 @@ pub fn mouse_turn(sens: f32, fov: f32) -> f32 { rad(0.05 * 3.0 * sens * fov / 10
 /// Button 0 is left, 2 is right.
 pub fn Game.press(mut g: Game, button: u32, down: bool) needs { Host } {
     if g.busy() { return }
+    if g.armed() {
+        if button == 2 { g.gun.aim = down }
+        if button == 0 { g.gun.fire = down }
+        return
+    }
     if button == 2 { if down { g.open_ring() } else { g.close_ring() } }
     if button != 0 { return }
     if !down {
@@ -806,7 +845,7 @@ pub fn Game.set(mut g: Game, name: str, v: f32) needs { Host } {
         "sens" => if v > 0.0 { g.sens = clampf(v, SENS_LO, SENS_HI) },
         "swipe" => g.swipe = clampf(v, 10.0, 300.0),
         "fov" => g.fov = clampf(v, 70.0, 110.0),
-        "vol0" | "vol1" | "vol2" | "vol3" | "vol4" | "vol5" => g.vols[(bytes(name)[3] - 48).to_u64()] = clampf(v, 0.0, 100.0),
+        "vol0" | "vol1" | "vol2" | "vol3" | "vol4" | "vol5" | "vol6" => g.vols[(bytes(name)[3] - 48).to_u64()] = clampf(v, 0.0, 100.0),
         _ => {}
     }
     // The slider already shows its new place. Sending the menu again would replace it in the middle of a drag.
@@ -818,8 +857,8 @@ pub fn Game.type_in(mut g: Game, name: str, v: str) { if name == "find" { g.find
 
 fn Game.keep_set(g: Game) needs { Host } {
     let s = "${g.swipe.to_u32()},${g.fov.to_u32()},${g.snap},${g.fly_key},${g.snap_key}"
-    for v in g.vols { s.push(",${v.to_u32()}") }
-    s.push(",${g.demo_key},${short_num(g.sens)}")
+    for i in 0u64..6 { s.push(",${g.vols[i].to_u32()}") }
+    s.push(",${g.demo_key},${short_num(g.sens)},${g.dummy_key},${g.vols[V_RIFLE].to_u32()}")
     Host.save(bytes("set3"), bytes(s))
 }
 
@@ -894,9 +933,9 @@ pub fn Game.load(mut g: Game, key: str, val: str) needs { Host } {
         return
     }
     let v = val.split(",")
-    if key == "set2" && v.len() == 3 || key == "set3" && v.len() >= 11 && v.len() <= 13 {
+    if key == "set2" && v.len() == 3 || key == "set3" && v.len() >= 11 && v.len() <= 15 {
         g.swipe = num_in(v[0], 100.0, 10.0, 300.0)
-        g.sens = if v.len() == 13 { num_in(v[12], 1.0, SENS_LO, SENS_HI) } else { old_sens(g.swipe) }
+        g.sens = if v.len() >= 13 { num_in(v[12], 1.0, SENS_LO, SENS_HI) } else { old_sens(g.swipe) }
         g.fov = num_in(v[1], 90.0, 70.0, 110.0)
         if v.len() == 3 {
             g.vols[0] = num_in(v[2], 70.0, 0.0, 100.0)
@@ -907,8 +946,17 @@ pub fn Game.load(mut g: Game, key: str, val: str) needs { Host } {
         if v[4].len() > 0 { g.snap_key = v[4].clone() }
         for i in 0u64..6 { g.vols[i] = num_in(v[5 + i], 100.0, 0.0, 100.0) }
         if v.len() >= 12 && v[11].len() > 0 { g.demo_key = v[11].clone() }
+        if v.len() == 15 {
+            if v[13].len() > 0 { g.dummy_key = v[13].clone() }
+            g.vols[V_RIFLE] = num_in(v[14], 60.0, 0.0, 100.0)
+        } else {
+            // Settings from before there were dummies: their key must not land on one already chosen.
+            for c in ["KeyB", "KeyG", "KeyT"] { if c != g.fly_key && c != g.snap_key && c != g.demo_key { g.dummy_key = c.clone() } }
+        }
     }
-    if key == "belt3" {
+    if key == "dummies" { g.dummies = read_dummies(val) }
+    if key == "belt4" { for i in 2..BELT { g.belt[i] = if i - 2 < v.len() && v[i - 2] == "rifle.ak" { RIFLE } else { BLOCK } } }
+    if key == "belt3" || key == "belt4" {
         for i in 0..v.len() { for n in 0..g.rules.items.len() { if i + 2 < BELT && g.rules.items[n].code == v[i] { g.belt[i + 2] = n.to_u32() } } }
     }
 }
@@ -932,7 +980,7 @@ fn Game.buttons(mut g: Game) needs { Host } {
     let has = g.has_piece()
     let is = [
         g.slot == 0 || (g.slot == 1 && near), has && g.rules.info[g.hand().kind.to_u64()].turns, g.slot == 0 && mirror_of(g.plan_kind) != g.plan_kind
-        g.slot > 1 && has && g.snap > 0, g.pin, opens, has, g.slot == 1, g.me.free
+        g.slot > 1 && has && g.snap > 0, g.pin, opens, has, g.slot == 1, g.me.free, g.armed(), g.gun.aim
     ]
     let now: u32 = 0
     for i in 0u32..PADS { if is[i.to_u64()] { now = now | (1u32 << i) } }
@@ -942,6 +990,9 @@ fn Game.buttons(mut g: Game) needs { Host } {
 
 fn Game.hud(mut g: Game) needs { Host } {
     if g.touch { g.buttons() }
+    let now: u32 = (if g.gun.up > 0.4 { 1 } else { 0 }) + (if g.gun.hit_t > 0.0 { if g.gun.head { 6 } else { 2 } } else { 0 })
+    for i in 0u32..3 { if ((now ^ g.cross) >> i) & 1 == 1 { Host.mark(bytes("hud"), bytes(match i { 0 => "sighted", 1 => "hit", _ => "head" }), (now >> i) & 1) } }
+    g.cross = now
     let panel = if g.open { menu_html(g) } else { "" }
     g.show(U_PANEL, panel)
     let toast = if g.toast_t > 0.0 && !g.open { g.toast.clone() } else { "" }
@@ -965,8 +1016,12 @@ fn Game.hud(mut g: Game) needs { Host } {
 /// Pictures for the inventory are drawn a few per frame: the belt's first, then whatever is on show.
 fn Game.pictures(mut g: Game) needs { Host } {
     g.want.clear()
-    for n in g.belt { if n != BLOCK && !g.pics[n.to_u64()] { g.want.push(n) } }
-    if g.bag { for n in g.shown() { if g.want.len() < 6 && !g.pics[n.to_u64()] { g.want.push(n) } } }
+    if !g.gun_pic {
+        g.gun_pic = true
+        g.gun_icon()
+    }
+    for n in g.belt { if n != BLOCK && n != RIFLE && !g.pics[n.to_u64()] { g.want.push(n) } }
+    if g.bag { for n in g.shown() { if g.want.len() < 6 && n != RIFLE && !g.pics[n.to_u64()] { g.want.push(n) } } }
     let list = std.mem.take(mut g.want)
     for n in list {
         g.pics[n.to_u64()] = true
@@ -989,7 +1044,7 @@ pub fn Game.tick(mut g: Game, dt_in: f32, w: f32, h: f32) needs { Host } {
             p.moved += dt
         }
         g.doors(dt)
-        let run = g.held("ShiftLeft") || (!g.me.free && g.stick_x * g.stick_x + g.stick_z * g.stick_z > 0.8)
+        let run = !(g.armed() && (g.gun.aim || g.gun.fire)) && (g.held("ShiftLeft") || (!g.me.free && g.stick_x * g.stick_x + g.stick_z * g.stick_z > 0.8))
         let wish = Wish {
             x: g.axis("KeyD", "KeyA", "ArrowRight", "ArrowLeft") + g.stick_x
             z: g.axis("KeyW", "KeyS", "ArrowUp", "ArrowDown") + g.stick_z
@@ -1009,6 +1064,11 @@ pub fn Game.tick(mut g: Game, dt_in: f32, w: f32, h: f32) needs { Host } {
                 if g.ring && g.slot == 1 { g.ring = false }
             }
         }
+        if g.tidy {
+            g.tidy = false
+            g.tidy_range()
+        }
+        g.range(run && speed > 3.0 && !g.me.free, dt)
         if !g.ring {
             g.hover = g.world.ray(g.rules, g.me.eye(), g.me.dir(), 5.0, L_BUILD | L_THING | 1)
             if !g.bag { g.find_spot() } else { g.aim.show = false }

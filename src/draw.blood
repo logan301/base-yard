@@ -9,11 +9,14 @@ const SHADOW_HALF: f32 = 24.0
 
 pub struct Eye { pub at: V3, pub r: V3, pub t: V3, pub f: V3, pub fov: f32 }
 
+/// The field of view right now: the sight takes some off.
+pub fn Game.view(g: Game) -> f32 { g.fov - SIGHT_ZOOM * g.gun.sight() }
+
 fn Game.camera(g: Game, aspect: f32) -> Eye {
     let f = g.me.dir()
     let r = v3(0.0, 1.0, 0.0).cross(f).norm()
     // The slider is the sideways view on a 16:9 screen, as in the game.
-    let fov = 2.0 * std.f32.atan2(std.f32.tan(rad(g.fov) * 0.5) * 0.5625, 1.0)
+    let fov = 2.0 * std.f32.atan2(std.f32.tan(rad(g.view()) * 0.5) * 0.5625, 1.0)
     if aspect < 1.0 { fov = fmin(rad(82.0), fov * 1.25) }
     Eye { at: g.me.eye(), r: r, t: f.cross(r), f: f, fov: fov }
 }
@@ -113,6 +116,12 @@ fn Game.show_piece(mut g: Game, mut b: Batch, x: Piece, at: Swing, fade: f32, se
     }
 }
 
+/// The rifle's picture: from its right side, muzzle up, as the game shows it.
+fn Game.gun_icon(mut g: Game) needs { Host } {
+    let w = rad(38.0)
+    g.portrait(rifle_mesh(), v3(-1.0, 0.0, 0.0), v3(0.0, -std.f32.sin(w), std.f32.cos(w)), v3(0.0, std.f32.cos(w), std.f32.sin(w)), RIFLE, [X_RIFLE])
+}
+
 /// Draws one item on its own for the inventory.
 fn Game.icon(mut g: Game, item: u32) needs { Host } {
     g.made(item)
@@ -131,6 +140,21 @@ fn Game.icon(mut g: Game, item: u32) needs { Host } {
     let f = from.norm().mul(-1.0)
     let r = v3(0.0, 1.0, 0.0).cross(f).norm()
     let t = f.cross(r)
+    let ids: Vec<u32> = []
+    for leaf in 0u32..3 { if g.meshes[(item * 3 + leaf).to_u64()] == 1 { ids.push(ITEM_MESH + item * 3 + leaf) } }
+    g.portrait(m, f, r, t, item, ids)
+}
+
+/// Draws meshes on their own, looking along `f` with `r` to the right and `t` up, and keeps it as the picture of `item`.
+fn Game.portrait(g: Game, m: Vec<f32>, f: V3, r: V3, t: V3, item: u32, ids: Vec<u32>) needs { Host } {
+    let lo = v3(m[0], m[1], m[2])
+    let hi = lo
+    for i in 0..m.len() / 9 {
+        let p = v3(m[i * 9], m[i * 9 + 1], m[i * 9 + 2])
+        lo = v3(fmin(lo.x, p.x), fmin(lo.y, p.y), fmin(lo.z, p.z))
+        hi = v3(fmax(hi.x, p.x), fmax(hi.y, p.y), fmax(hi.z, p.z))
+    }
+    let size = hi.sub(lo)
     let mid = lo.add(hi).mul(0.5)
     let half: f32 = 0.01
     for i in 0..m.len() / 9 {
@@ -152,7 +176,7 @@ fn Game.icon(mut g: Game, item: u32) needs { Host } {
     Host.state(GL_WRITE)
     Host.pass(2)
     Host.paint(P_MAIN, u)
-    for leaf in 0u32..3 { if g.meshes[(item * 3 + leaf).to_u64()] == 1 { Host.draw(ITEM_MESH + item * 3 + leaf, SLOT_ICON) } }
+    for i in ids { Host.draw(i, SLOT_ICON) }
     Host.icon(item)
 }
 
@@ -175,12 +199,19 @@ fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
         Host.inst(X_GRASS, g.mown())
         g.mow = false
     }
+    let dolls: Vec<f32> = []
+    for d in g.dummies { push_inst(mut dolls, d.p, 0.0, yaw_q(d.yaw), 1.0, 0.0, 0.0, 0.0) }
+    Host.inst(X_DUMMY, dolls)
+    let holes: Vec<f32> = []
+    for m in g.gun.marks { push_inst(mut holes, m.p.add(m.n.mul(0.004)), 0.0, look_q(m.n, v3(0.0, 1.0, 0.0)), 1.0, 0.0, 0.0, 0.0) }
+    Host.inst(X_MARK, holes)
     Host.state(GL_WRITE | GL_NUDGE)
     Host.pass(1)
     Host.paint(P_SHADOW, u)
     for i in b.ids { Host.draw(i, i) }
     Host.draw(X_TREE, X_TREE)
     Host.draw(X_ROCK, X_ROCK)
+    Host.draw(X_DUMMY, X_DUMMY)
     Host.state(GL_WRITE | GL_CULL)
     Host.pass(0)
     Host.paint(P_MAIN, u)
@@ -190,7 +221,11 @@ fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
     Host.draw(X_TREE, X_TREE)
     Host.state(GL_WRITE)
     for i in b.ids { if i >= ITEM_MESH { Host.draw(i, i) } }
+    Host.draw(X_DUMMY, X_DUMMY)
     Host.draw(X_GRASS, X_GRASS)
+    Host.state(GL_BLEND)
+    Host.draw(X_MARK, X_MARK)
+    Host.state(GL_WRITE)
     Host.paint(P_SKY, u)
     Host.sky()
     if !g.playing() { return }
@@ -208,6 +243,10 @@ fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
         }
         u[42] = 0.0
     }
+    if g.armed() {
+        g.draw_gun(mut u)
+        return
+    }
     if g.slot > 1 { return }
     // What you are holding, drawn over everything.
     u[40] = 9.0
@@ -217,4 +256,17 @@ fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
     Host.paint(P_MAIN, u)
     let held = if g.slot == 0 { X_PLAN } else { X_HAMMER }
     Host.draw(held, held)
+}
+
+/// The rifle in your hands. `u` 18 and 19 say how it is held.
+fn Game.draw_gun(g: Game, mut u: Vec<f32>) needs { Host } {
+    let k = grip_at(g.gun.sight(), g.gun.low, g.gun.punch(), g.bob)
+    u[40] = 10.0
+    for i in 0u64..8 { u[72 + i] = match i { 0 => k.p.x, 1 => k.p.y, 2 => k.p.z, 3 => IN_HAND, 4 => k.q.x, 5 => k.q.y, 6 => k.q.z, _ => k.q.w } }
+    Host.state(GL_WRITE)
+    Host.paint(P_MAIN, u)
+    Host.draw(X_RIFLE, X_RIFLE)
+    Host.state(GL_BLEND)
+    if g.gun.since < 0.045 { Host.draw(X_FLASH, X_FLASH) }
+    Host.draw(X_GLASS, X_GLASS)
 }

@@ -13,6 +13,10 @@ kbd{display:inline-block;min-width:22px;padding:0 5px;margin-right:3px;border-ra
 .playing #hud{display:block}
 #hud button,#hud [data-a],#stick,#bag{pointer-events:auto}
 #cross{position:absolute;left:50%;top:50%;width:4px;height:4px;margin:-2px;border-radius:50%;background:#fff;box-shadow:0 0 2px rgba(0,0,0,.8)}
+#hit{display:none;position:absolute;left:50%;top:50%;width:34px;height:34px;margin:-17px;stroke:#fff;stroke-width:2.2;stroke-linecap:round;filter:drop-shadow(0 0 1px rgba(0,0,0,.7))}
+.hit #hit{display:block}
+.head #hit{stroke:#ff4a38}
+.sighted #cross{display:none}
 #belt{position:absolute;left:50%;bottom:max(2.5vh,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:.6vh}
 #belt>*{width:clamp(44px,8.6vh,96px);aspect-ratio:1;padding:.7vh;background:rgba(247,235,225,.09);display:block}
 #belt .on{background:var(--blue)}
@@ -29,7 +33,7 @@ kbd{display:inline-block;min-width:22px;padding:0 5px;margin-right:3px;border-ra
 .ic{display:block;width:100%;height:100%;background:center/contain no-repeat;pointer-events:none}
 #bag{display:none;position:absolute;left:50%;top:4vh;bottom:calc(max(2.5vh,env(safe-area-inset-bottom)) + clamp(44px,8.6vh,96px) + 2.5vh);width:min(1060px,96vw);transform:translateX(-50%);grid-template:auto 1fr/190px 1fr;gap:10px;padding:14px;background:rgba(30,28,24,.93)}
 .bag #bag{display:grid}
-.bag #cross,.bag #info,.bag #touch{display:none}
+.bag #cross,.bag #hit,.bag #info,.bag #touch{display:none}
 #bag header{grid-column:1/-1;display:flex;gap:10px}
 #bag header button{padding:0 18px;background:rgba(247,235,225,.1)}
 #find{flex:1;height:42px;padding:0 14px;border:0;background:rgba(0,0,0,.4);font-size:18px}
@@ -108,13 +112,14 @@ kbd{display:inline-block;min-width:22px;padding:0 5px;margin-right:3px;border-ra
 #touch button.down{background:rgba(247,235,225,.38)}
 #tops{position:absolute;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));display:flex;gap:6px}
 #touch #tops button{height:44px}
-#touch.flying [data-a=fly],#touch.pinned [data-a=pin]{background:var(--blue)}
+#touch.flying [data-a=fly],#touch.pinned [data-a=pin],#touch.aiming [data-a=aim]{background:var(--blue)}
 #pads{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));display:grid;grid-template:repeat(3,52px) 64px/1fr 1fr;gap:6px;width:150px}
 #pads [data-a=flip],#pads [data-a=pin]{grid-area:2/1}
+#pads [data-a=ring],#pads [data-a=aim]{grid-area:1/1}
 #pads .main{grid-column:1/-1;height:64px;background:rgba(205,65,43,.85);font-size:20px}
 #pads .main.down{background:#e8644f}
-#touch:not(.can-ring) [data-a=ring],#touch:not(.can-spin) [data-a=spin],#touch:not(.can-flip) [data-a=flip],#touch:not(.can-pin) [data-a=pin],#touch:not(.can-open) [data-k=KeyE],#touch:not(.can-place):not(.can-hit) .main{visibility:hidden}
-#touch.can-hit .main span:first-child,#touch:not(.can-hit) .main span+span{display:none}
+#touch:not(.can-ring) [data-a=ring],#touch:not(.can-spin) [data-a=spin],#touch:not(.can-flip) [data-a=flip],#touch:not(.can-pin) [data-a=pin],#touch:not(.can-open) [data-k=KeyE],#touch:not(.can-fire) [data-a=aim],#touch:not(.can-place):not(.can-hit):not(.can-fire) .main{visibility:hidden}
+#touch:not(.can-place) .main span:nth-child(1),#touch:not(.can-hit) .main span:nth-child(2),#touch:not(.can-fire) .main span:nth-child(3){display:none}
 /* The stick comes to wherever the thumb lands in this corner. */
 #stick{position:absolute;left:0;bottom:0;width:40%;height:62%;touch-action:none}
 #stick b{position:absolute;left:max(18px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));width:120px;height:120px;border-radius:50%;background:rgba(38,35,30,.45)}
