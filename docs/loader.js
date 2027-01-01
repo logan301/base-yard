@@ -88,9 +88,19 @@
   // ── Sound ────────────────────────────────────────────────────────────────────────────────────
   let audio = null;
   const clips = [];
+  let mix = null;
+  // Every sound goes through a small, soft room and then a limiter, so a falling base never crackles.
+  const mixer = () => {
+    const rate = audio.sampleRate, n = Math.round(rate * .45), b = audio.createBuffer(2, n, rate);
+    for (const c of [0, 1]) { const d = b.getChannelData(c); let y = 0; for (let i = 0; i < n; i++) { y += (Math.random() * 2 - 1 - y) * .2; d[i] = y * Math.min(1, i / rate / .012) * Math.exp(-i / rate / .07); } }
+    const room = audio.createConvolver(), wet = audio.createGain(), lim = audio.createDynamicsCompressor(), out = audio.createGain();
+    room.buffer = b; wet.gain.value = .3; out.gain.value = .85;
+    lim.threshold.value = -14; lim.knee.value = 12; lim.ratio.value = 8; lim.attack.value = .003; lim.release.value = .2;
+    mix = audio.createGain(); mix.connect(lim); mix.connect(room).connect(wet).connect(lim); lim.connect(out).connect(audio.destination);
+  };
   const wakeSound = () => {
     if (audio) { if (audio.state !== 'running') audio.resume(); return; }
-    try { audio = new AudioContext(); call('by_sound'); } catch { audio = null; }
+    try { audio = new AudioContext(); mixer(); call('by_sound'); } catch { audio = null; }
   };
 
   // ── What Blood can ask for ───────────────────────────────────────────────────────────────────
@@ -196,7 +206,7 @@
       if (!audio || !clips[id] || vol <= 0) return;
       const s = audio.createBufferSource(), g = audio.createGain();
       s.buffer = clips[id]; s.playbackRate.value = rate; g.gain.value = vol;
-      s.connect(g).connect(audio.destination); s.start();
+      s.connect(g).connect(mix); s.start();
     },
   };
 

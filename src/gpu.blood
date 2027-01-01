@@ -246,14 +246,49 @@ pub fn boot_gpu() needs { Host } {
 
 const RATE: f32 = 22050.0
 
+/// Takes the edge off: nothing much above `hz` is left.
+fn soften(mut o: Vec<f32>, hz: f32) {
+    let w = 2.0 * PI * hz / RATE
+    let c = std.f32.cos(w)
+    for q in [0.54f32, 1.31] {
+        let al = std.f32.sin(w) / (2.0 * q)
+        let x1: f32 = 0.0
+        let x2: f32 = 0.0
+        let y1: f32 = 0.0
+        let y2: f32 = 0.0
+        for i in 0..o.len() {
+            let x = o[i]
+            let y = ((1.0 - c) * (0.5 * x + x1 + 0.5 * x2) + 2.0 * c * y1 - (1.0 - al) * y2) / (1.0 + al)
+            x2 = x1
+            x1 = x
+            y2 = y1
+            y1 = y
+            o[i] = y
+        }
+    }
+}
+
+/// Two notes this close together rasp against each other.
+fn rasps(a: f32, b: f32) -> bool { a > 0.0 && b > 0.0 && fmax(a, b) < 1.16 * fmin(a, b) }
+
 /// Builds every clip from its recipe: a few hits, each a burst of noise in six bands plus three tones.
+/// The recipes follow the real thing, which is hard on the ears when it is only noise and sines. So hits swell
+/// in over a few milliseconds instead of clicking, the hissing bands are turned down and die away sooner, the
+/// dry ones ring a little longer, shrill notes drop an octave, and nothing is ever cut off flat.
 pub fn boot_sound() needs { Host } {
     let hits = rows(hit_rows())
     let edge: [f32; 7] = [60.0, 200.0, 500.0, 1200.0, 2800.0, 6000.0, 10400.0]
+    let keep: [f32; 6] = [0.9, 0.9, 0.72, 0.42, 0.17, 0.05]
+    let sing: [f32; 6] = [1.1, 1.1, 1.0, 0.75, 0.5, 0.3]
+    let least: [f32; 6] = [32.0, 30.0, 26.0, 20.0, 14.0, 10.0]
+    let most: [f32; 6] = [300.0, 260.0, 200.0, 140.0, 80.0, 40.0]
     for id in 0..CLIPS {
         let n = (clip_length(id) * RATE).to_u64()
         let o = Vec.filled<f32>(n, 0.0)
         let seed: u64 = 77 + id.to_u64() * 131
+        // What the softening takes away in strength is partly given back at the end.
+        let was: f32 = 0.0001
+        let left: f32 = 0.0001
         for k in 0u64..6 {
             // One noise band for the whole clip, at a steady loudness.
             let c = std.f32.sqrt(edge[k] * edge[k + 1])
@@ -278,33 +313,50 @@ pub fn boot_sound() needs { Host } {
                 sum += y * y
             }
             let level = 1.0 / std.f32.sqrt(sum / n.to_f32() + 0.0000001)
+            let swell = RATE * (if k < 2 { 0.006 } else { 0.004 })
             for h in hits {
                 if h[0].to_u32() != id { continue }
                 let from = (h[1] * RATE / 1000.0).to_u64()
                 let loud = h[2] * h[3 + k] / 100.0
-                let fade = std.f32.exp(-1000.0 / (h[9 + k] * RATE))
+                let ms = clampf(h[9 + k], least[k], most[k])
+                let fade = std.f32.exp(-1000.0 / (ms * RATE))
                 let env: f32 = 1.0
                 if from >= n || loud < 0.0005 { continue }
+                was += loud * loud * h[9 + k]
+                left += loud * loud * keep[k] * keep[k] * ms
                 for i in from..n {
-                    let rise = fmin(1.0, 0.2 + (i - from).to_f32() / 33.0)
-                    o[i] += band[i] * level * loud * 0.82 * env * rise
+                    let s = (i - from).to_f32()
+                    let rise = if s < swell { 0.5 - 0.5 * std.f32.cos(PI * s / swell) } else { 1.0 }
+                    o[i] += band[i] * level * loud * keep[k] * 0.82 * env * rise
                     env *= fade
-                    if env < 0.002 { break }
+                    if env < 0.001 { break }
                 }
                 for t in 0u64..3 {
                     let hz = h[15 + t * 2]
                     if hz < edge[k] && k > 0 || hz >= edge[k + 1] { continue }
+                    if t > 0 && rasps(hz, h[15]) || t > 1 && rasps(hz, h[17]) { continue }
+                    let note = if hz > 1500.0 { hz * 0.5 } else { hz }
                     env = 1.0
                     for i in from..n {
                         let s = (i - from).to_f32()
-                        o[i] += loud * h[16 + t * 2] / 100.0 * 0.62 * env * fmin(1.0, 0.2 + s / 33.0) * std.f32.sin(2.0 * PI * hz * s / RATE)
+                        let rise = if s < swell { 0.5 - 0.5 * std.f32.cos(PI * s / swell) } else { 1.0 }
+                        o[i] += loud * sing[k] * h[16 + t * 2] / 100.0 * 0.62 * env * rise * std.f32.sin(2.0 * PI * note * s / RATE)
                         env *= fade
-                        if env < 0.002 { break }
+                        if env < 0.001 { break }
                     }
                 }
             }
         }
-        for x in mut o { x = clampf(x, -1.0, 1.0) }
+        soften(mut o, 4200.0)
+        let gain = clampf(std.f32.sqrt(std.f32.sqrt(was / left)), 1.0, 1.7)
+        let top: f32 = 0.0
+        for x in o { top = fmax(top, fmax(x, -x)) }
+        gain = fmin(gain, 0.8 / fmax(top, 0.001))
+        let end = fmin(0.05 * RATE, n.to_f32() * 0.3)
+        for i in 0..n {
+            let rest = (n - 1 - i).to_f32()
+            o[i] *= gain * (if rest < end { 0.5 - 0.5 * std.f32.cos(PI * rest / end) } else { 1.0 })
+        }
         Host.sound(id, o)
     }
 }

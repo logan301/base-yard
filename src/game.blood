@@ -45,6 +45,8 @@ fn channel(id: u32) -> u64 {
 /// How far the hammer reaches: to use its wheel, and to hit.
 const REACH: f32 = 3.0
 const SWING_REACH: f32 = 1.8
+/// The demolish key works on anything in sight: the yard is 110 m across.
+const DEMO_REACH: f32 = 150.0
 /// How long E is held to pick something up.
 const PICK_TIME: f32 = 0.5
 pub const BELT: u64 = 6
@@ -103,6 +105,8 @@ pub struct Game {
     pub note: str
     pub time: f32
     pub rolls: u32
+    /// When each sound last played.
+    pub heard: Vec<f32>
     pub toast: str
     pub toast_t: f32
     pub save_t: f32
@@ -153,7 +157,7 @@ pub fn Game.new() -> Game {
         ring: false, ring_x: 0.0, ring_y: 0.0, ring_sel: 0, acts: [], on: 0
         keys: [], stick_x: 0.0, stick_z: 0.0, falling: [], swing: 0.0, hit_due: false, bob: 0.0, walked: 0.0
         sens: 1.0, swipe: 100.0, fov: 90.0, vols: [70.0, 100.0, 100.0, 100.0, 100.0, 100.0, 60.0], snap: 2, fly_key: "KeyN", snap_key: "ShiftLeft", demo_key: "KeyR", dummy_key: "KeyT", asking: 0, note: ""
-        time: 0.0, rolls: 0, toast: "", toast_t: 0.0, save_t: 0.0, grass: scatter(5200, 0.0, 52.0, 2000, 0.7, 1.5), mow: true, tidy: false
+        time: 0.0, rolls: 0, heard: Vec.filled<f32>(CLIPS.to_u64(), -1.0), toast: "", toast_t: 0.0, save_t: 0.0, grass: scatter(5200, 0.0, 52.0, 2000, 0.7, 1.5), mow: true, tidy: false
         ui: Vec.filled<str>(U_COUNT, "?"), bag: false, tab: 0, find: "", over: BLOCK, pics: move pics, want: [], meshes: []
         press: false, press_t: 0.0, press_at: v3(0.0, 0.0, 0.0), use_t: -1.0, use_id: 0
         touch: false, pin: false, pads: 0, dummies: [], gun: Gun.new(), cross: 0, gun_pic: false, lit: false, range_lit: false
@@ -177,6 +181,10 @@ fn Game.say(mut g: Game, s: str) {
 
 /// `vary` is the random spread in pitch, as in the game's own sound settings.
 fn Game.play(mut g: Game, id: u32, vol: f32, vary: f32) needs { Host } {
+    // A falling base would play the same crash dozens of times at once, which only makes it loud and harsh.
+    let gap: f32 = if id >= S_BREAK && id < S_SET_WOOD { 0.1 } else { 0.03 }
+    if g.time - g.heard[id.to_u64()] < gap { return }
+    g.heard[id.to_u64()] = g.time
     g.rolls += 1
     Host.play(id, g.vols[V_ALL] * g.vols[channel(id)] / 10000.0 * vol, 1.0 + (dice(g.rolls) * 2.0 - 1.0) * vary)
 }
@@ -343,7 +351,7 @@ fn Game.act(mut g: Game, a: u32) needs { Host } {
             return
         }
         g.world.regrade(i, a, g.rules)
-        g.play(S_UPGRADE + a, 0.48, 0.0)
+        g.play(S_UPGRADE + a, 0.75, 0.0)
         if a == G_STONE { g.play(S_STONE, 1.0, 0.03) }
         if a >= G_METAL { g.play(S_METAL, 1.0, 0.04) }
         if a == G_WOOD { g.play(S_PLACE, 1.0, 0.02) }
@@ -362,10 +370,12 @@ fn Game.act(mut g: Game, a: u32) needs { Host } {
     g.changed()
 }
 
-/// The demolish key: takes out what is looked at, as the hammer's wheel does.
+/// The demolish key: takes out what is looked at, as the hammer's wheel does, but from any distance.
 fn Game.demolish(mut g: Game) needs { Host } {
-    if !g.hover.ok || g.hover.t > REACH || g.hover.idx >= g.world.ps.len() { return }
-    g.on = g.world.ps[g.hover.idx].id
+    let eye = g.me.eye()
+    let at = g.world.ray(g.rules, eye, g.me.dir(), fmin(DEMO_REACH, land_ray(eye, g.me.dir(), DEMO_REACH) + 0.1), L_BUILD | L_THING | 1)
+    if !at.ok || at.idx >= g.world.ps.len() { return }
+    g.on = g.world.ps[at.idx].id
     g.ring = false
     g.act(7)
 }
