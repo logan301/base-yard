@@ -137,6 +137,9 @@ pub struct Game {
     /// What the page was last told about the crosshair: 1 looking through the sight, 2 a hit, 4 on the head.
     pub cross: u32
     pub gun_pic: bool
+    /// The shaders are ready: everything you build with, then the rifle and the dummies.
+    pub lit: bool
+    pub range_lit: bool
 }
 
 pub fn Game.new() -> Game {
@@ -153,7 +156,7 @@ pub fn Game.new() -> Game {
         time: 0.0, rolls: 0, toast: "", toast_t: 0.0, save_t: 0.0, grass: scatter(5200, 0.0, 52.0, 2000, 0.7, 1.5), mow: true, tidy: false
         ui: Vec.filled<str>(U_COUNT, "?"), bag: false, tab: 0, find: "", over: BLOCK, pics: move pics, want: [], meshes: []
         press: false, press_t: 0.0, press_at: v3(0.0, 0.0, 0.0), use_t: -1.0, use_id: 0
-        touch: false, pin: false, pads: 0, dummies: [], gun: Gun.new(), cross: 0, gun_pic: false
+        touch: false, pin: false, pads: 0, dummies: [], gun: Gun.new(), cross: 0, gun_pic: false, lit: false, range_lit: false
     }
 }
 
@@ -1016,7 +1019,7 @@ fn Game.hud(mut g: Game) needs { Host } {
 /// Pictures for the inventory are drawn a few per frame: the belt's first, then whatever is on show.
 fn Game.pictures(mut g: Game) needs { Host } {
     g.want.clear()
-    if !g.gun_pic {
+    if !g.gun_pic && g.range_lit {
         g.gun_pic = true
         g.gun_icon()
     }
@@ -1087,7 +1090,10 @@ pub fn Game.tick(mut g: Game, dt_in: f32, w: f32, h: f32) needs { Host } {
         g.save_t -= dt
         if g.save_t <= 0.0 { Host.save(bytes("base3"), bytes(encode_base(g.world, g.rules))) }
     }
-    g.pictures()
+    // Until then there is only the menu, which says so.
+    if !g.lit { g.lit = Host.ready(P_SHADOW) & Host.ready(P_SKY) & Host.ready(P_MAIN) == 1 }
+    if !g.range_lit { g.range_lit = Host.ready(P_RANGE) == 1 }
+    if g.lit { g.pictures() }
     g.hud()
-    g.draw(w, h)
+    if g.lit { g.draw(w, h) }
 }

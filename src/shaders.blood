@@ -6,6 +6,7 @@ fn glsl(parts: Vec<str>) -> str {
     #version 300 es
     precision highp float;
     precision highp sampler2DShadow;
+    precision highp sampler2D;
     uniform vec4 u[20];
     uniform sampler2DShadow shade;
     #define SUN u[9].xyz
@@ -17,12 +18,47 @@ fn glsl(parts: Vec<str>) -> str {
     s
 }
 
+/// The noise cells `ns` looks up: the corners at (x, y), (x+1, y), (x, y+1) and (x+1, y+1), repeating every 256.
+pub fn grain() -> Vec<u8> {
+    let one: Vec<u8> = []
+    for y in 0u32..256 { for x in 0u32..256 { one.push((hash2(around(x), around(y)) * 255.0 + 0.5).to_u8()) } }
+    let o: Vec<u8> = []
+    for y in 0u64..256 { for x in 0u64..256 {
+        let r = (x + 1) % 256
+        let u = (y + 1) % 256
+        for i in [y * 256 + x, y * 256 + r, u * 256 + x, u * 256 + r] { o.push(one[i]) }
+    } }
+    o
+}
+
+/// The second half of the table stands for the cells below zero.
+fn around(i: u32) -> f32 { if i < 128 { i.to_f32() } else { i.to_f32() - 256.0 } }
+
+/// The same sum as `h1` in the shaders.
+fn hash2(x: f32, y: f32) -> f32 {
+    let a = part(x * 0.1031)
+    let b = part(y * 0.1030)
+    let d = a * (b + 33.33) + b * (a + 33.33)
+    part((a + b + d * 2.0) * (a + d))
+}
+
+fn part(x: f32) -> f32 { x - std.f32.floor(x) }
+
 fn glsl_noise() -> str {
     """
     float h1(vec2 p){p=fract(p*vec2(.1031,.1030));p+=dot(p,p.yx+33.33);return fract((p.x+p.y)*p.x);}
-    float ns(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-      return mix(mix(h1(i),h1(i+vec2(1,0)),f.x),mix(h1(i+vec2(0,1)),h1(i+vec2(1,1)),f.x),f.y);}
-    float fbm(vec2 p){float s=0.,a=.5;for(int i=0;i<4;i++){s+=a*ns(p);p=p*2.03+7.1;a*=.5;}return s;}
+    // `grain` holds the four corners of every noise cell. Working them out here instead looks the same, but
+    // Windows browsers then need half a minute to compile the shaders.
+    uniform sampler2D grain;
+    float ns(vec2 p){vec2 i=floor(p),f=p-i;f=f*f*(3.-2.*f);
+      vec4 k=texelFetch(grain,ivec2(i)&255,0);return mix(mix(k.x,k.y,f.x),mix(k.z,k.w,f.x),f.y);}
+    // Four sizes of noise on top of each other, side by side in one go.
+    float fbm(vec2 p){
+      vec2 q=p*2.03+7.1,r=q*2.03+7.1,s=r*2.03+7.1;
+      vec4 x=vec4(p.x,q.x,r.x,s.x),y=vec4(p.y,q.y,r.y,s.y),i=floor(x),j=floor(y),f=x-i,g=y-j;f=f*f*(3.-2.*f);g=g*g*(3.-2.*g);
+      ivec4 a=ivec4(i)&255,b=ivec4(j)&255;
+      mat4 k=transpose(mat4(texelFetch(grain,ivec2(a.x,b.x),0),texelFetch(grain,ivec2(a.y,b.y),0),texelFetch(grain,ivec2(a.z,b.z),0),texelFetch(grain,ivec2(a.w,b.w),0)));
+      return dot(mix(mix(k[0],k[1],f),mix(k[2],k[3],f),g),vec4(.5,.25,.125,.0625));}
     vec3 skyc(vec3 d){
       float y=max(d.y,0.);
       vec3 c=mix(vec3(.70,.66,.58),vec3(.17,.32,.50),pow(smoothstep(0.,.5,y),.65));
@@ -117,8 +153,36 @@ pub fn main_vs() -> str {
     """])
 }
 
+/// Building blocks, deployables and the land.
 pub fn main_fs() -> str {
-    glsl([glsl_noise(), main_fs_surface(), gun_fs(), main_fs_pick(), """
+    lit_fs([main_fs_surface(), main_fs_pick()], """
+      if(u[10].z>0.){
+        // The guide: see-through blue where it fits, red where it does not.
+        float rim=pow(1.-abs(dot(N,V)),2.),line=step(.93,fract((wp.y+wp.x*.2)*6.));
+        vec3 c=inf.z>1.5?vec3(.95,.13,.08):vec3(.13,.55,.85);
+        o=vec4(c*(.8+rim*.7+line*.25),.46+rim*.3+.05*sin(TIME*4.));
+        return;
+      }
+
+    """)
+}
+
+/// The rifle and the target dummies. On their own, so that nothing has to wait for them.
+pub fn range_fs() -> str { lit_fs([gun_fs(), """
+    vec3 surface(inout float h,inout float gl,inout float glow){gl=.06;return gun(tuv,h,gl);}
+
+    """], clear_fs()) }
+
+/// A shader around a `surface`, with what goes before the light.
+fn lit_fs(surface: Vec<str>, first: str) -> str {
+    let made = ""
+    for s in surface { made.push(s) }
+    glsl([glsl_noise(), """
+    in vec3 wp; in vec3 wn; in vec3 lp; in vec3 ln; in vec2 tuv; flat in vec4 inf; flat in float mat; in vec4 sp;
+    out vec4 o;
+    vec3 lamp=vec3(0.);
+
+    """, made, """
     vec3 bump(vec3 N,float h,float k){
       vec3 dx=dFdx(wp),dy=dFdy(wp);float hx=dFdx(h)*k,hy=dFdy(h)*k;
       vec3 r1=cross(dy,N),r2=cross(N,dx);float det=dot(dx,r1);
@@ -127,19 +191,13 @@ pub fn main_fs() -> str {
       vec3 s=sp.xyz/sp.w*.5+.5;
       if(s.x<.01||s.y<.01||s.x>.99||s.y>.99||s.z>1.)return 1.;
       float t=0.;
-      for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)t+=texture(shade,vec3(s.xy+vec2(x,y)*u[11].x,s.z-.0011));
+      for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)t+=textureLod(shade,vec3(s.xy+vec2(x,y)*u[11].x,s.z-.0011),0.);
       return t/9.;}
     void main(){
       vec3 V=normalize(EYE-wp);vec3 N=normalize(wn);
       float far=length(EYE-wp);
-      if(u[10].z>0.){
-        // The guide: see-through blue where it fits, red where it does not.
-        float rim=pow(1.-abs(dot(N,V)),2.),line=step(.93,fract((wp.y+wp.x*.2)*6.));
-        vec3 c=inf.z>1.5?vec3(.95,.13,.08):vec3(.13,.55,.85);
-        o=vec4(c*(.8+rim*.7+line*.25),.46+rim*.3+.05*sin(TIME*4.));
-        return;
-      }
-    """, clear_fs(), """
+
+    """, first.clone(), """
       float h=0.,gl=.12,glow=0.;
       vec3 c=pow(surface(h,gl,glow),vec3(1.8));c=mix(vec3(dot(c,vec3(.3,.59,.11))),c,mat>=64.?.92:mat>=30.?1.:mat==9.||mat>=24.?.68:.82)*(mat==24.||mat==23.?.85:1.);
       float k=clamp(1.4-far*.045,0.,1.);
@@ -171,8 +229,6 @@ pub fn main_fs() -> str {
 /// What every material looks like: colour, height for bumps, and shine.
 fn main_fs_surface() -> str {
     """
-    in vec3 wp; in vec3 wn; in vec3 lp; in vec3 ln; in vec2 tuv; flat in vec4 inf; flat in float mat; in vec4 sp;
-    out vec4 o;
     float edge2(vec2 f,vec2 s){return min(min(f.x,s.x-f.x),min(f.y,s.y-f.y));}
     vec3 twig(vec2 v,inout float h){
       float x=v.x*13.+ns(vec2(v.x*3.,v.y*1.1))*1.6,s=abs(fract(x)-.5)*2.,id=floor(x);
@@ -245,7 +301,6 @@ fn main_fs_surface() -> str {
       vec3 e=mix(vec3(.30,.23,.15),vec3(.42,.34,.23),m)*(.75+.4*ns(v*7.));
       h=fbm(v*3.)*.10;
       return mix(g,e,clamp(d*.55,0.,1.));}
-    vec3 lamp=vec3(0.);
     // Deployables carry their own colour, and one of nine finishes.
     vec3 paint(vec2 v,inout float h,inout float gl){
       float k=mat-64.,s=floor(k/32768.),e=k-s*32768.,n=ns(v*9.);
@@ -267,37 +322,37 @@ fn main_fs_surface() -> str {
 fn main_fs_pick() -> str {
     """
     vec3 surface(inout float h,inout float gl,inout float glow){
-      vec2 v=tuv;gl=.06;
-      if(mat>=64.)return paint(v,h,gl);
-      if(mat>=30.)return gun(v,h,gl);
-      if(mat==0.)return twig(v,h);
-      if(mat==1.)return bark(v,h);
-      if(mat==2.)return straw(v,h);
-      if(mat==3.)return logs(v,h);
-      if(mat==4.)return planks(v.yx,h,.21)*vec3(.27,.19,.13);
-      if(mat==5.)return planks(v,h,.25)*vec3(.62,.47,.31);
-      if(mat==6.)return stone(v,h);
-      if(mat==7.)return smooth_stone(v,h);
-      if(mat==8.)return slabs(v,h);
-      if(mat==9.)return sheet(v,h,gl);
-      if(mat==10.)return ply(v,h);
-      if(mat==11.)return steel(v,h,gl);
-      if(mat==12.)return grate(v,h,gl);
-      if(mat==13.)return plate(v,h,gl);
-      if(mat==14.)return concrete(v,h);
-      if(mat==15.)return thatch(v,h);
-      if(mat==16.){vec3 c=tiles(v,h,vec3(.27,.20,.13),vec3(.42,.32,.21),vec2(.22,.27));return mix(c,vec3(.24,.29,.12),smoothstep(.52,.72,fbm(v*2.))*.6);}
-      if(mat==17.)return tiles(v,h,vec3(.13,.135,.15),vec3(.24,.24,.26),vec2(.30,.25));
-      if(mat==18.){float f=fract(v.x/.5)*.5,e=min(f,.5-f);h=smoothstep(0.,.03,e)*.03;gl=.45;return vec3(.17,.17,.18)*(.7+.5*fbm(v*4.))*(.4+.6*smoothstep(0.,.03,e));}
-      if(mat==19.){vec2 q=abs(fract(lp.xz*14.)-.5);float l=smoothstep(.44,.48,max(q.x,q.y));return mix(vec3(.12,.27,.50),vec3(.42,.58,.78),l*.55)*(.9+.15*ns(lp.xz*50.));}
-      if(mat==25.){float n=ns(lp.xy*vec2(20.,130.)+lp.z*40.);h=n*.002;return mix(vec3(.42,.30,.19),vec3(.62,.47,.31),n);}
-      if(mat==26.)return vec3(.30,.18,.11)*(.75+.5*ns(lp.xy*vec2(150.,20.)));
-      if(mat==27.)return vec3(.24,.38,.60)*(.85+.2*ns(lp.xz*60.));
-      if(mat==20.){float n=ns(lp.xz*5.+lp.y*7.);h=n*.12;return mix(vec3(.055,.10,.05),vec3(.15,.20,.08),n)*(.8+.4*h1(vec2(inf.w,1.)));}
-      if(mat==21.)return vec3(.20,.14,.09)*(.6+.7*ns(v*vec2(14.,2.)));
-      if(mat==22.){float n=fbm(lp.xz*3.+lp.y*2.);h=n*.12;return mix(vec3(.24,.23,.20),vec3(.45,.42,.37),n);}
-      if(mat==23.)return mix(vec3(.10,.12,.04),mix(vec3(.38,.37,.15),vec3(.52,.44,.20),h1(vec2(inf.w,2.))),clamp(lp.y*2.6,0.,1.));
-      return grassy(wp.xz,h);}
+      vec2 v=tuv;vec3 r;gl=.06;
+      if(mat>=64.)r=paint(v,h,gl);
+      else if(mat==0.)r=twig(v,h);
+      else if(mat==1.)r=bark(v,h);
+      else if(mat==2.)r=straw(v,h);
+      else if(mat==3.)r=logs(v,h);
+      else if(mat==4.)r=planks(v.yx,h,.21)*vec3(.27,.19,.13);
+      else if(mat==5.)r=planks(v,h,.25)*vec3(.62,.47,.31);
+      else if(mat==6.)r=stone(v,h);
+      else if(mat==7.)r=smooth_stone(v,h);
+      else if(mat==8.)r=slabs(v,h);
+      else if(mat==9.)r=sheet(v,h,gl);
+      else if(mat==10.)r=ply(v,h);
+      else if(mat==11.)r=steel(v,h,gl);
+      else if(mat==12.)r=grate(v,h,gl);
+      else if(mat==13.)r=plate(v,h,gl);
+      else if(mat==14.)r=concrete(v,h);
+      else if(mat==15.)r=thatch(v,h);
+      else if(mat==16.){vec3 c=tiles(v,h,vec3(.27,.20,.13),vec3(.42,.32,.21),vec2(.22,.27));r=mix(c,vec3(.24,.29,.12),smoothstep(.52,.72,fbm(v*2.))*.6);}
+      else if(mat==17.)r=tiles(v,h,vec3(.13,.135,.15),vec3(.24,.24,.26),vec2(.30,.25));
+      else if(mat==18.){float f=fract(v.x/.5)*.5,e=min(f,.5-f);h=smoothstep(0.,.03,e)*.03;gl=.45;r=vec3(.17,.17,.18)*(.7+.5*fbm(v*4.))*(.4+.6*smoothstep(0.,.03,e));}
+      else if(mat==19.){vec2 q=abs(fract(lp.xz*14.)-.5);float l=smoothstep(.44,.48,max(q.x,q.y));r=mix(vec3(.12,.27,.50),vec3(.42,.58,.78),l*.55)*(.9+.15*ns(lp.xz*50.));}
+      else if(mat==25.){float n=ns(lp.xy*vec2(20.,130.)+lp.z*40.);h=n*.002;r=mix(vec3(.42,.30,.19),vec3(.62,.47,.31),n);}
+      else if(mat==26.)r=vec3(.30,.18,.11)*(.75+.5*ns(lp.xy*vec2(150.,20.)));
+      else if(mat==27.)r=vec3(.24,.38,.60)*(.85+.2*ns(lp.xz*60.));
+      else if(mat==20.){float n=ns(lp.xz*5.+lp.y*7.);h=n*.12;r=mix(vec3(.055,.10,.05),vec3(.15,.20,.08),n)*(.8+.4*h1(vec2(inf.w,1.)));}
+      else if(mat==21.)r=vec3(.20,.14,.09)*(.6+.7*ns(v*vec2(14.,2.)));
+      else if(mat==22.){float n=fbm(lp.xz*3.+lp.y*2.);h=n*.12;r=mix(vec3(.24,.23,.20),vec3(.45,.42,.37),n);}
+      else if(mat==23.)r=mix(vec3(.10,.12,.04),mix(vec3(.38,.37,.15),vec3(.52,.44,.20),h1(vec2(inf.w,2.))),clamp(lp.y*2.6,0.,1.));
+      else r=grassy(wp.xz,h);
+      return r;}
 
     """
 }

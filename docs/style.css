@@ -76,6 +76,7 @@ kbd{display:inline-block;min-width:22px;padding:0 5px;margin-right:3px;border-ra
 .menu h1{font-size:34px;line-height:1;text-transform:uppercase}
 .menu .go{padding:9px;background:#5d7a2e;font-size:22px;font-weight:700;text-transform:uppercase}
 .menu .go:hover{background:#6c8d37}
+.menu .go:disabled{background:#4a4a3c;cursor:progress}
 .menu dl{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;align-items:baseline}
 .menu dt{white-space:nowrap}
 .menu dd{color:var(--soft)}

@@ -41,8 +41,9 @@
   // ── WebGL ────────────────────────────────────────────────────────────────────────────────────
   const SHADE = 2048;
   const PIC = 192;
-  let progs, meshes, slots, vaos, blank, shadeFbo, picFbo, cur;
+  let quiet, progs, meshes, slots, vaos, blank, shadeFbo, picFbo, cur;
   const resetGl = () => {
+    quiet = gl.getExtension('KHR_parallel_shader_compile');
     progs = []; meshes = []; slots = []; vaos = new Map();
     blank = gl.createVertexArray();
     const tex = gl.createTexture();
@@ -69,7 +70,6 @@
   const compile = (type, src) => {
     const s = gl.createShader(type);
     gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) console.error(gl.getShaderInfoLog(s));
     return s;
   };
   const vaoOf = (mesh, slot) => {
@@ -114,12 +114,31 @@
   const env = {
     h_log: (p, n) => console.log(text(p, n)),
     h_prog: (id, vp, vn, fp, fn) => {
-      const p = gl.createProgram();
-      gl.attachShader(p, compile(gl.VERTEX_SHADER, text(vp, vn)));
-      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, text(fp, fn)));
+      const p = gl.createProgram(), parts = [compile(gl.VERTEX_SHADER, text(vp, vn)), compile(gl.FRAGMENT_SHADER, text(fp, fn))];
+      for (const s of parts) gl.attachShader(p, s);
       gl.linkProgram(p);
-      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) console.error(gl.getProgramInfoLog(p));
-      progs[id] = { p, u: gl.getUniformLocation(p, 'u') };
+      progs[id] = { p, parts, asked: 0 };
+    },
+    // Asking a program anything else before it has finished compiling stops the page, and often the whole browser, until it has.
+    h_ready: (id) => {
+      const g = progs[id];
+      if (g.done) return 1;
+      // A browser that can't tell us: let the menu appear first, then wait.
+      if (quiet ? !gl.getProgramParameter(g.p, quiet.COMPLETION_STATUS_KHR) : ++g.asked < 10) return 0;
+      if (!gl.getProgramParameter(g.p, gl.LINK_STATUS) && !gl.isContextLost()) console.error(gl.getProgramInfoLog(g.p), ...g.parts.map((s) => gl.getShaderInfoLog(s)));
+      g.u = gl.getUniformLocation(g.p, 'u');
+      const grain = gl.getUniformLocation(g.p, 'grain');
+      if (grain) { gl.useProgram(g.p); gl.uniform1i(grain, 1); }
+      g.done = true;
+      return 1;
+    },
+    h_grain: (p, n) => {
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 256, 256);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(mem(), p >>> 0, n >>> 0));
+      for (const k of ['MIN_FILTER', 'MAG_FILTER']) gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl.NEAREST);
+      gl.activeTexture(gl.TEXTURE0);
     },
     h_mesh: (id, p, n) => {
       const buf = gl.createBuffer();

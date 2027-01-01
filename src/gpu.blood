@@ -4,7 +4,11 @@ namespace yard
 /// Everything the browser does for us. The other half is docs/loader.js.
 pub extern service Host {
     fn log(s: [u8]) = "h_log"
+    /// Starts compiling a program. The browser works on it in the background: see `ready`.
     fn prog(id: u32, vs: [u8], fs: [u8]) = "h_prog"
+    /// 1 once a program can be used. Using it earlier would freeze the whole page until it is.
+    fn ready(id: u32) -> u32 = "h_ready"
+    fn grain(b: [u8]) = "h_grain"
     fn mesh(id: u32, v: [f32]) = "h_mesh"
     fn inst(slot: u32, v: [f32]) = "h_inst"
     fn pass(target: u32) = "h_pass"
@@ -34,6 +38,7 @@ pub const GL_NUDGE: u32 = 8
 pub const P_SHADOW: u32 = 0
 pub const P_MAIN: u32 = 1
 pub const P_SKY: u32 = 2
+pub const P_RANGE: u32 = 3
 
 // Meshes after the building pieces, which take SHAPES * GRADES slots.
 pub const X_LAND: u32 = 125
@@ -213,6 +218,8 @@ pub fn boot_gpu() needs { Host } {
     Host.prog(P_SHADOW, bytes(shadow_vs()), bytes(shadow_fs()))
     Host.prog(P_MAIN, bytes(main_vs()), bytes(main_fs()))
     Host.prog(P_SKY, bytes(sky_vs()), bytes(sky_fs()))
+    Host.prog(P_RANGE, bytes(main_vs()), bytes(range_fs()))
+    Host.grain(grain())
     for s in 0..SHAPES { for g in 0..GRADES { Host.mesh(s * GRADES + g, piece_mesh(s, g)) } }
     Host.mesh(X_LAND, land_mesh())
     Host.mesh(X_TREE, tree_mesh())

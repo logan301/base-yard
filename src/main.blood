@@ -17,6 +17,8 @@ pub fn by_boot() -> u64 {
 pub fn by_regpu(h: u64) {
     provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g =>
         boot_gpu()
+        g.lit = false
+        g.range_lit = false
         g.meshes.clear()
         g.mow = true
     } }

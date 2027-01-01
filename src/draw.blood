@@ -119,7 +119,7 @@ fn Game.show_piece(mut g: Game, mut b: Batch, x: Piece, at: Swing, fade: f32, se
 /// The rifle's picture: from its right side, muzzle up, as the game shows it.
 fn Game.gun_icon(mut g: Game) needs { Host } {
     let w = rad(38.0)
-    g.portrait(rifle_mesh(), v3(-1.0, 0.0, 0.0), v3(0.0, -std.f32.sin(w), std.f32.cos(w)), v3(0.0, std.f32.cos(w), std.f32.sin(w)), RIFLE, [X_RIFLE])
+    g.portrait(P_RANGE, rifle_mesh(), v3(-1.0, 0.0, 0.0), v3(0.0, -std.f32.sin(w), std.f32.cos(w)), v3(0.0, std.f32.cos(w), std.f32.sin(w)), RIFLE, [X_RIFLE])
 }
 
 /// Draws one item on its own for the inventory.
@@ -142,11 +142,11 @@ fn Game.icon(mut g: Game, item: u32) needs { Host } {
     let t = f.cross(r)
     let ids: Vec<u32> = []
     for leaf in 0u32..3 { if g.meshes[(item * 3 + leaf).to_u64()] == 1 { ids.push(ITEM_MESH + item * 3 + leaf) } }
-    g.portrait(m, f, r, t, item, ids)
+    g.portrait(P_MAIN, m, f, r, t, item, ids)
 }
 
 /// Draws meshes on their own, looking along `f` with `r` to the right and `t` up, and keeps it as the picture of `item`.
-fn Game.portrait(g: Game, m: Vec<f32>, f: V3, r: V3, t: V3, item: u32, ids: Vec<u32>) needs { Host } {
+fn Game.portrait(g: Game, prog: u32, m: Vec<f32>, f: V3, r: V3, t: V3, item: u32, ids: Vec<u32>) needs { Host } {
     let lo = v3(m[0], m[1], m[2])
     let hi = lo
     for i in 0..m.len() / 9 {
@@ -175,7 +175,7 @@ fn Game.portrait(g: Game, m: Vec<f32>, f: V3, r: V3, t: V3, item: u32, ids: Vec<
     Host.inst(SLOT_ICON, one)
     Host.state(GL_WRITE)
     Host.pass(2)
-    Host.paint(P_MAIN, u)
+    Host.paint(prog, u)
     for i in ids { Host.draw(i, SLOT_ICON) }
     Host.icon(item)
 }
@@ -221,11 +221,14 @@ fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
     Host.draw(X_TREE, X_TREE)
     Host.state(GL_WRITE)
     for i in b.ids { if i >= ITEM_MESH { Host.draw(i, i) } }
-    Host.draw(X_DUMMY, X_DUMMY)
     Host.draw(X_GRASS, X_GRASS)
-    Host.state(GL_BLEND)
-    Host.draw(X_MARK, X_MARK)
-    Host.state(GL_WRITE)
+    if g.range_lit && (g.dummies.len() > 0 || g.gun.marks.len() > 0) {
+        Host.paint(P_RANGE, u)
+        Host.draw(X_DUMMY, X_DUMMY)
+        Host.state(GL_BLEND)
+        Host.draw(X_MARK, X_MARK)
+        Host.state(GL_WRITE)
+    }
     Host.paint(P_SKY, u)
     Host.sky()
     if !g.playing() { return }
@@ -244,7 +247,7 @@ fn Game.draw(mut g: Game, w: f32, h: f32) needs { Host } {
         u[42] = 0.0
     }
     if g.armed() {
-        g.draw_gun(mut u)
+        if g.range_lit { g.draw_gun(mut u) }
         return
     }
     if g.slot > 1 { return }
@@ -264,7 +267,7 @@ fn Game.draw_gun(g: Game, mut u: Vec<f32>) needs { Host } {
     u[40] = 10.0
     for i in 0u64..8 { u[72 + i] = match i { 0 => k.p.x, 1 => k.p.y, 2 => k.p.z, 3 => IN_HAND, 4 => k.q.x, 5 => k.q.y, 6 => k.q.z, _ => k.q.w } }
     Host.state(GL_WRITE)
-    Host.paint(P_MAIN, u)
+    Host.paint(P_RANGE, u)
     Host.draw(X_RIFLE, X_RIFLE)
     Host.state(GL_BLEND)
     if g.gun.since < 0.045 { Host.draw(X_FLASH, X_FLASH) }

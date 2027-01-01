@@ -268,7 +268,7 @@ fn touch_help() -> str {
 }
 
 pub fn menu_html(g: Game) -> str {
-    let o = "<div class=\"menu\"><h1>Base Yard</h1><button class=\"go\" data-a=\"play\">${if g.begun { "Keep building" } else { "Build" }}</button>"
+    let o = "<div class=\"menu\"><h1>Base Yard</h1><button class=\"go\" data-a=\"play\"${if g.lit { "" } else { " disabled" }}>${if !g.lit { "Loading" } else if g.begun { "Keep building" } else { "Build" }}</button>"
     if !g.begun && !g.touch { o.push("<p class=\"tip\">This will be laggy if graphics acceleration is off in your browser's settings.</p>") }
     o.push("<div class=\"cols\"><section><h2>Controls</h2>")
     if g.touch { o.push(touch_help()) } else {
