@@ -269,6 +269,46 @@ test "separate buildings keep their distance" {
     assert far.err == E_OK
 }
 
+/// Two squares in a row, the far one with a half wall at its end and full walls down its sides.
+fn alcove(r: Rules) -> World {
+    let w = slab_world(r)
+    let _ = w.add(piece(K_FOUND, G_TWIG, v3(0.0, 0.5, -3.0), 0.0), r)
+    for d in [0.0f32, 90.0, -90.0] {
+        let _ = w.add(piece(if d == 0.0 { K_HALF } else { K_WALL }, G_TWIG, heading(rad(d)).mul(1.5).add(v3(0.0, 0.5, 0.0)), rad(d - 90.0)), r)
+    }
+    let _ = w.settle(r)
+    w
+}
+
+test "a half-height triangle fits in a square room" {
+    let r = blocks()
+    for kind in [K_TRIFLOOR, K_TRIFRAME] {
+        let w = alcove(r)
+        assert w.ps.len() == 5
+        let a = w.aim(r, body(v3(0.0, 2.1, -2.0), v3(0.0, 2.0, 1.4)), block(kind))
+        assert a.show
+        assert near(a.p.y, 2.0) && near(a.p.z, 1.5)
+        assert why(a.err) == ""
+    }
+}
+
+test "a full wall goes up beside a half-height triangle" {
+    let r = blocks()
+    let w = alcove(r)
+    w.remove(3, r)
+    let _ = w.add(piece(K_TRIFLOOR, G_TWIG, v3(0.0, 2.0, 1.5), PI), r)
+    assert w.settle(r) == 0
+    assert !w.too_close(r, K_WALL, v3(1.5, 0.5, 0.0), STILL)
+}
+
+test "walls of separate buildings keep their distance" {
+    let r = blocks()
+    let w = slab_world(r)
+    let _ = w.add(piece(K_WALL, G_TWIG, v3(1.5, 0.5, 0.0), 0.0), r)
+    assert w.too_close(r, K_WALL, v3(2.5, 0.5, 0.0), STILL)
+    assert !w.too_close(r, K_WALL, v3(3.1, 0.5, 0.0), STILL)
+}
+
 test "you cannot build on yourself or out of reach" {
     let r = blocks()
     let w = slab_world(r)

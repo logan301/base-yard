@@ -339,14 +339,16 @@ pub fn World.crowded(w: World, r: Rules, kind: u32, who: u64, p: V3, q: Q4, m: u
     E_OK
 }
 
-/// Walls must keep 1.5 m clear of the walls and foundations of anything they are not joined to.
+/// Walls and foundations must keep 1.5 m clear of the walls and foundations they are not joined to.
+/// Floors, which have no points to measure from, neither keep nor are owed a distance.
 fn World.too_close(w: World, r: Rules, kind: u32, p: V3, q: Q4) -> bool {
     let k = kind.to_u64()
-    if k >= KINDS.to_u64() { return false }
+    if k >= KINDS.to_u64() || r.near[k].len() == 0 { return false }
     for o in w.ps {
         let gap = o.p.sub(p)
         if !o.is_block() || gap.dot(gap) > 49.0 { continue }
         let ok = o.kind.to_u64()
+        if r.near[ok].len() == 0 { continue }
         let best: f32 = 9999.0
         let line = gap
         for a in r.socks[k] {
