@@ -12,6 +12,12 @@ pub const U_COUNT: u64 = 7
 
 pub fn ui_id(i: u64) -> str { match i { 0 => "belt", 1 => "wheel", 2 => "info", 3 => "panel", 4 => "toast", 5 => "tabs", _ => "grid" } }
 
+/// What the on-screen buttons depend on, each a class on their box in the page.
+pub const PADS: u32 = 9
+pub fn pad_name(i: u32) -> str {
+    match i { 0 => "can-ring", 1 => "can-spin", 2 => "can-flip", 3 => "can-pin", 4 => "pinned", 5 => "can-open", 6 => "can-place", 7 => "can-hit", _ => "flying" }
+}
+
 fn dp(x: f32) -> str {
     let s = ""
     std.text.push_f32(mut s, x, 1)
@@ -212,6 +218,10 @@ pub fn info_html(g: Game) -> str {
     let i = g.rules.items[p.item.to_u64()]
     let o = ""
     if g.slot == 1 { o.push("<h4>${i.name}</h4>") }
+    if g.touch {
+        if g.can_pick(p) { o.push("<p class=\"do\">Hold Open to pick up</p>") }
+        return o
+    }
     if i.moves > 0 { o.push("<p class=\"do\"><kbd>E</kbd> ${if p.open { "Close" } else { "Open" }}</p>") }
     if g.can_pick(p) { o.push("<p class=\"do\"><kbd>Hold E</kbd> Pick up</p>") }
     o
@@ -236,18 +246,30 @@ fn key_row(g: Game, name: str, which: u32, code: str) -> str {
     "<div class=\"row\"><span>$name</span><button${if g.asking == which { " class=\"on\"" } else { "" }} data-a=\"ask:$which\">$text</button></div>"
 }
 
+fn touch_help() -> str {
+    let o = "<dl><dt>Left thumb</dt><dd>Move. Push all the way to run</dd><dt>Drag the view</dt><dd>Look around</dd><dt>Wheel</dt><dd>Pick a piece. With the hammer: upgrade, rotate, demolish</dd>"
+    o.push("<dt>Open</dt><dd>Doors and hatches. Hold to pick up</dd><dt>Snap</dt><dd>Lines items up with walls and each other</dd>")
+    o.push("<dt>Inventory</dt><dd>Tap an item to put it on the belt. Tap it on the belt twice to take it off</dd><dt>Noclip</dt><dd>Fly where you look. Jump goes up</dd></dl>")
+    o
+}
+
 pub fn menu_html(g: Game) -> str {
     let o = "<div class=\"menu\"><h1>Base Yard</h1><button class=\"go\" data-a=\"play\">${if g.begun { "Keep building" } else { "Build" }}</button><div class=\"cols\"><section><h2>Controls</h2>"
+    if g.touch { o.push(touch_help()) } else {
     o.push("<dl><dt><kbd>1</kbd> to <kbd>6</kbd></dt><dd>Plan, hammer, your items</dd><dt><kbd>Tab</kbd></dt><dd>Inventory</dd><dt>Left click</dt><dd>Place, or swing the hammer</dd><dt>Hold right click</dt><dd>Plan or hammer wheel</dd><dt><kbd>R</kbd></dt><dd>Rotate</dd>")
     o.push("<dt><kbd>${key_name(g.snap_key)}</kbd></dt><dd>Snap to walls (hold). With <kbd>R</kbd>, flip stairs</dd><dt><kbd>E</kbd></dt><dd>Open. Hold to pick up</dd><dt><kbd>${key_name(g.fly_key)}</kbd></dt><dd>Noclip</dd>")
-    o.push("<dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Move. <kbd>Shift</kbd> run, <kbd>Ctrl</kbd> crouch, <kbd>Space</kbd> jump</dd></dl></section><section><h2>Settings</h2>")
-    o.push(key_row(g, "Noclip key", 1, g.fly_key))
-    o.push(key_row(g, "Snapping key", 2, g.snap_key))
+    o.push("<dt><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></dt><dd>Move. <kbd>Shift</kbd> run, <kbd>Ctrl</kbd> crouch, <kbd>Space</kbd> jump</dd></dl>")
+    }
+    o.push("</section><section><h2>Settings</h2>")
+    if !g.touch {
+        o.push(key_row(g, "Noclip key", 1, g.fly_key))
+        o.push(key_row(g, "Snapping key", 2, g.snap_key))
+    }
     if g.note.len() > 0 { o.push("<p class=\"note\">${g.note}</p>") }
     o.push("<div class=\"row\"><span>Snapping</span><div class=\"pick3\">")
     for i in 0u32..3 { o.push("<button${if g.snap == i { " class=\"on\"" } else { "" }} data-a=\"snap:$i\">${match i { 0 => "Off", 1 => "Simple", _ => "Advanced" }}</button>") }
     o.push("</div></div>")
-    o.push(slider("Mouse", "sens", 10, 300, g.sens))
+    o.push(slider(if g.touch { "Look speed" } else { "Mouse" }, "sens", 10, 300, g.sens))
     o.push(slider("Field of view", "fov", 70, 110, g.fov))
     o.push("<h2>Sound</h2><p class=\"tip\">These aren't Rust's official sounds. We recommend turning them down or muting them.</p>")
     for i in 0u64..6 {
@@ -256,10 +278,11 @@ pub fn menu_html(g: Game) -> str {
     }
     o.push("</section></div>")
     let any = g.world.ps.len() > 0
+    let again = if g.touch { "Tap" } else { "Click" }
     o.push("<div class=\"files\">")
     if any { o.push("<button data-a=\"download\">Download base</button>") }
-    o.push("<button${if g.sure == 2 { " class=\"on\"" } else { "" }} data-a=\"upload\">${if g.sure == 2 { "This replaces your base. Click again to pick a file" } else { "Upload base" }}</button>")
-    if any { o.push("<button class=\"wipe\" data-a=\"wipe\">${if g.sure == 1 { "Click again to remove the whole base" } else { "Remove the whole base" }}</button>") }
+    o.push("<button${if g.sure == 2 { " class=\"on\"" } else { "" }} data-a=\"upload\">${if g.sure == 2 { "This replaces your base. $again again to pick a file" } else { "Upload base" }}</button>")
+    if any { o.push("<button class=\"wipe\" data-a=\"wipe\">${if g.sure == 1 { "$again again to remove the whole base" } else { "Remove the whole base" }}</button>") }
     o.push("</div>")
     if g.news.len() > 0 { o.push("<p role=\"status\">${g.news}</p>") }
     o.push("<small>A fan-made practice tool, not made by or linked to Facepunch.</small></div>")

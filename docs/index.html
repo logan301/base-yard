@@ -23,21 +23,23 @@
   <div id="hud">
     <div id="cross"></div>
     <div id="info"></div>
+    <div id="wheel"></div>
     <div id="touch">
-      <div id="stick"><i></i></div>
+      <div id="stick"><b><i></i></b></div>
       <div id="tops"><button data-a="bag">Inventory</button><button data-a="fly">Noclip</button><button data-a="pause">Menu</button></div>
       <div id="pads">
         <button data-a="ring">Wheel</button>
         <button data-a="spin">Rotate</button>
+        <button data-a="flip">Flip</button>
+        <button data-a="pin">Snap</button>
         <button data-k="KeyE">Open</button>
         <button data-k="KeyC">Crouch</button>
         <button data-k="Space">Jump</button>
-        <button data-a="use" class="main">Use</button>
+        <button data-p="0" class="main"><span>Place</span><span>Hit</span></button>
       </div>
     </div>
-    <div id="wheel"></div>
     <div id="bag">
-      <header><input id="find" type="search" data-t="find" placeholder="Search" autocomplete="off" spellcheck="false" aria-label="Search items"><button data-a="bag" aria-label="Close inventory">Close</button></header>
+      <header><input id="find" type="search" data-t="find" placeholder="Search" autocomplete="off" enterkeyhint="search" spellcheck="false" aria-label="Search items"><button data-a="bag" aria-label="Close inventory">Close</button></header>
       <nav id="tabs"></nav>
       <div id="grid"></div>
     </div>

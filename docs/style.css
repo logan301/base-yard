@@ -98,26 +98,48 @@ kbd{display:inline-block;min-width:22px;padding:0 5px;margin-right:3px;border-ra
 #toast:empty{display:none}
 #fail{position:fixed;inset:auto 16px 16px;margin:0;padding:14px;background:var(--red);z-index:9}
 #touch{display:none}
-@media (pointer:coarse){
-  #touch{display:block}
-  .menu section:first-child{display:none}
-  .menu .cols{grid-template-columns:1fr}
-  #touch button{position:static;min-width:62px;height:52px;padding:0 10px;background:rgba(38,35,30,.62);font-weight:700}
-  #tops{position:absolute;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));display:flex;gap:6px}
-  #touch #tops button{height:44px}
-  #pads{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));display:grid;grid-template-columns:repeat(2,1fr);gap:6px;width:150px}
-  #pads .main{grid-column:1/-1;height:64px;background:rgba(205,65,43,.85);font-size:20px}
-  #stick{position:absolute;left:max(18px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));width:120px;height:120px;border-radius:50%;background:rgba(38,35,30,.45);touch-action:none}
-  #stick i{position:absolute;inset:36px;border-radius:50%;background:rgba(247,235,225,.55)}
-  #belt>*{width:50px}
+/* Played with fingers: loader.js puts .touch on #app. */
+.touch{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+.touch:not(.bag) #touch{display:block}
+.touch #hud{touch-action:none}
+#touch button{min-width:62px;height:52px;padding:0 10px;background:rgba(38,35,30,.62);font-weight:700}
+#touch button.down{background:rgba(247,235,225,.38)}
+#tops{position:absolute;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));display:flex;gap:6px}
+#touch #tops button{height:44px}
+#touch.flying [data-a=fly],#touch.pinned [data-a=pin]{background:var(--blue)}
+#pads{position:absolute;right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));display:grid;grid-template:repeat(3,52px) 64px/1fr 1fr;gap:6px;width:150px}
+#pads [data-a=flip],#pads [data-a=pin]{grid-area:2/1}
+#pads .main{grid-column:1/-1;height:64px;background:rgba(205,65,43,.85);font-size:20px}
+#pads .main.down{background:#e8644f}
+#touch:not(.can-ring) [data-a=ring],#touch:not(.can-spin) [data-a=spin],#touch:not(.can-flip) [data-a=flip],#touch:not(.can-pin) [data-a=pin],#touch:not(.can-open) [data-k=KeyE],#touch:not(.can-place):not(.can-hit) .main{visibility:hidden}
+#touch.can-hit .main span:first-child,#touch:not(.can-hit) .main span+span{display:none}
+/* The stick comes to wherever the thumb lands in this corner. */
+#stick{position:absolute;left:0;bottom:0;width:40%;height:62%;touch-action:none}
+#stick b{position:absolute;left:max(18px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));width:120px;height:120px;border-radius:50%;background:rgba(38,35,30,.45)}
+#stick i{position:absolute;inset:36px;border-radius:50%;background:rgba(247,235,225,.55)}
+.touch #belt>*{width:min(50px,7vw)}
+.touch #wheel{--u:min(.19vh,.19vw);z-index:1;pointer-events:auto;touch-action:none}
+.touch #wheel *{pointer-events:none}
+.touch #wheel:empty{display:none}
+.touch #wheel:not(:empty)~#belt,.touch #wheel:not(:empty)~#touch #pads,.touch #wheel:not(:empty)~#touch #tops,.touch #wheel:not(:empty)~#info{display:none}
+.touch #bag{width:min(1060px,96vw,calc(100vw - 2*max(env(safe-area-inset-left),env(safe-area-inset-right))))}
+.touch #panel{padding:16px max(16px,env(safe-area-inset-right)) 16px max(16px,env(safe-area-inset-left))}
+.touch .menu .row button{padding:10px 2px}
+.touch .menu input{height:36px}
+@media (orientation:portrait){
+  .touch #belt{bottom:max(12px,env(safe-area-inset-bottom))}
+  #pads,#stick b{margin-bottom:62px}
+  .touch #belt>*{width:min(50px,13vw)}
+  .touch .menu{padding:20px 18px}
+  .touch .menu label,.touch .menu .row{grid-template-columns:106px 1fr}
+  .touch #stick{width:45%;height:312px}
+  .touch #toast{top:calc(50% - 90px);width:max-content;max-width:90vw;text-align:center}
 }
-@media (pointer:coarse) and (orientation:portrait){#belt{bottom:230px}}
 @media (max-width:760px){
   .menu .cols{grid-template-columns:1fr}
   #bag{grid-template:auto auto 1fr/1fr;top:8px;padding:10px}
-  #tabs{flex-direction:row}
-  #tabs button{white-space:nowrap}
+  #tabs{flex-direction:row;scrollbar-width:none}
+  #tabs button{flex:none;white-space:nowrap}
   #grid{grid-template-columns:repeat(auto-fill,minmax(80px,1fr))}
   #belt{gap:4px}
 }
-@media (pointer:coarse) and (orientation:portrait){.bag #belt{bottom:max(2.5vh,env(safe-area-inset-bottom))}}

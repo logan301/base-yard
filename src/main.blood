@@ -64,6 +64,11 @@ pub fn by_stick(h: u64, x: f32, z: f32) {
     }
 }
 
+@export("by_finger")
+pub fn by_finger(h: u64, x: f32, y: f32, up: u32) {
+    provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => g.finger(x, y, up != 0) } }
+}
+
 @export("by_set")
 pub fn by_set(h: u64, name: [u8], v: f32) {
     provide { Host } { std.hot.with_box_mut<Game, ()>(h) { mut g => g.set(text(name), v) } }

@@ -89,13 +89,13 @@
   let audio = null;
   const clips = [];
   const wakeSound = () => {
-    if (audio) { if (audio.state === 'suspended') audio.resume(); return; }
+    if (audio) { if (audio.state !== 'running') audio.resume(); return; }
     try { audio = new AudioContext(); call('by_sound'); } catch { audio = null; }
   };
 
   // ── What Blood can ask for ───────────────────────────────────────────────────────────────────
   let locked = false, wantLock = false;
-  const touch = matchMedia('(pointer: coarse)').matches;
+  let touch = false;
   const grab = () => {
     if (touch) return;
     try { view.requestPointerLock()?.catch?.(() => {}); } catch {}
@@ -193,6 +193,11 @@
   view.addEventListener('webglcontextlost', (e) => e.preventDefault());
   view.addEventListener('webglcontextrestored', () => { resetGl(); call('by_regpu', game); });
 
+  // On-screen buttons show while fingers are in use, and go away when a mouse is.
+  const fingers = (on) => { if (touch !== on) { touch = on; app.classList.toggle('touch', on); call('by_ui', game, 'touch:' + +on); } };
+  const phone = matchMedia('(pointer: coarse)').matches;
+  fingers(phone);
+
   // ── Input ────────────────────────────────────────────────────────────────────────────────────
   document.addEventListener('pointerlockchange', () => {
     const was = locked;
@@ -201,6 +206,7 @@
   });
   addEventListener('keydown', (e) => {
     const typing = e.target.matches?.('input[type=search]');
+    if (typing && e.key === 'Enter') e.target.blur();
     if (typing && e.code !== 'Tab' && e.code !== 'Escape' || e.metaKey || e.altKey) return;
     if (typing) e.target.blur();
     if (app.classList.contains('playing') && (['Space', 'Tab'].includes(e.code) || e.code.startsWith('Arrow') || e.ctrlKey)) e.preventDefault();
@@ -220,6 +226,8 @@
     if (!app.classList.contains('playing')) return;
     if (locked) return call('by_press', game, e.button, 1);
     if (e.button === 2) return call('by_press', game, 2, 1);
+    if (drag && e.pointerType !== 'mouse') return;
+    if (touch && $('wheel').firstChild) call('by_ui', game, 'ring');
     drag = { id: e.pointerId, x: e.clientX, y: e.clientY, far: 0 };
     view.setPointerCapture(e.pointerId);
     if (e.pointerType === 'mouse') grab();
@@ -244,13 +252,15 @@
     }
     if (e.pointerType === 'mouse') call('by_press', game, e.button, 0);
   });
-  addEventListener('pointercancel', () => { drag = null; });
+  addEventListener('pointercancel', (e) => { if (drag?.id === e.pointerId) drag = null; });
 
   app.addEventListener('click', (e) => {
     const b = e.target.closest('[data-a]');
     if (!b) return;
     wakeSound();
     b.blur?.();
+    // Android can hide its bars, which a phone held sideways has no room for. iPhones say no, and that is fine.
+    if (b.dataset.a === 'play' && phone && !document.fullscreenElement) document.documentElement.requestFullscreen?.({ navigationUI: 'hidden' })?.catch?.(() => {});
     call('by_ui', game, b.dataset.a);
   });
   app.addEventListener('input', (e) => {
@@ -277,21 +287,58 @@
     dragged = '';
   });
   addEventListener('dragend', () => { dragged = ''; });
-  for (const b of document.querySelectorAll('[data-k]')) {
-    b.addEventListener('pointerdown', () => call('by_key', game, b.dataset.k, 1));
-    for (const t of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(t, () => call('by_key', game, b.dataset.k, 0));
-  }
-  const stick = $('stick'), knob = stick.firstElementChild;
+
+  // Fingers on the buttons, the belt and the wheel act as they land. Waiting for a click would not do: browsers
+  // don't send one for a second finger, so nothing could be placed while walking. The inventory scrolls, so it keeps clicks.
+  const hud = $('hud'), wheel = $('wheel'), downs = new Map();
+  let ours = false;
+  const onWheel = (e, up) => { const r = wheel.getBoundingClientRect(), h = r.width / 2; if (h) call('by_finger', game, (e.clientX - r.left) / h - 1, (e.clientY - r.top) / h - 1, up); };
+  addEventListener('pointerdown', (e) => fingers(e.pointerType !== 'mouse'), true);
+  hud.addEventListener('pointerdown', (e) => {
+    ours = e.pointerType !== 'mouse' && !app.classList.contains('bag');
+    if (!ours) return;
+    if (e.target === wheel) {
+      wheel.setPointerCapture(e.pointerId);
+      onWheel(e, 0);
+      downs.set(e.pointerId, { move: (m) => onWheel(m, 0), up: (u) => { if (u.type === 'pointerup') onWheel(u, 1); } });
+      return;
+    }
+    const b = e.target.closest('button');
+    if (!b) return;
+    const { a, k, p } = b.dataset;
+    b.classList.add('down');
+    downs.set(e.pointerId, { up: () => { b.classList.remove('down'); if (k) call('by_key', game, k, 0); if (p) call('by_press', game, +p, 0); } });
+    if (k) call('by_key', game, k, 1); else if (p) call('by_press', game, +p, 1); else call('by_ui', game, a);
+  });
+  // No click, zoom or long-press menu after a touch that has already been dealt with.
+  hud.addEventListener('touchstart', (e) => { if (ours) e.preventDefault(); }, { passive: false });
+  addEventListener('pointermove', (e) => downs.get(e.pointerId)?.move?.(e));
+  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, (e) => { const d = downs.get(e.pointerId); downs.delete(e.pointerId); d?.up(e); });
+  // Phones stop the sound when a call comes in or the page goes to the background.
+  addEventListener('touchend', () => { if (audio) wakeSound(); });
+
+  const stick = $('stick'), ring = stick.firstElementChild, knob = ring.firstElementChild;
+  let thumb = null;
   const steer = (e) => {
-    const r = stick.getBoundingClientRect(), half = r.width / 2;
-    let x = (e.clientX - r.left - half) / half, y = (e.clientY - r.top - half) / half;
+    let x = (e.clientX - thumb.x) / thumb.half, y = (e.clientY - thumb.y) / thumb.half;
     const l = Math.hypot(x, y); if (l > 1) { x /= l; y /= l; }
-    knob.style.transform = `translate(${x * half * .6}px,${y * half * .6}px)`;
+    knob.style.transform = `translate(${x * thumb.half * .6}px,${y * thumb.half * .6}px)`;
     call('by_stick', game, x, -y);
   };
-  stick.addEventListener('pointerdown', (e) => { stick.setPointerCapture(e.pointerId); steer(e); });
-  stick.addEventListener('pointermove', (e) => { if (stick.hasPointerCapture(e.pointerId)) steer(e); });
-  for (const t of ['pointerup', 'pointercancel']) stick.addEventListener(t, () => { knob.style.transform = ''; call('by_stick', game, 0, 0); });
+  stick.addEventListener('pointerdown', (e) => {
+    if (thumb) return;
+    stick.setPointerCapture(e.pointerId);
+    const r = ring.getBoundingClientRect(), half = r.width / 2, x = r.left + half, y = r.top + half;
+    // Never closer to the edge of the screen than where it rests, so there is room to pull it every way.
+    thumb = { id: e.pointerId, half, x: Math.max(x, e.clientX), y: Math.min(y, e.clientY) };
+    ring.style.transform = `translate(${thumb.x - x}px,${thumb.y - y}px)`;
+    steer(e);
+  });
+  stick.addEventListener('pointermove', (e) => { if (thumb?.id === e.pointerId) steer(e); });
+  for (const t of ['pointerup', 'pointercancel']) stick.addEventListener(t, (e) => {
+    if (thumb?.id !== e.pointerId) return;
+    thumb = null; ring.style.transform = knob.style.transform = ''; call('by_stick', game, 0, 0);
+  });
 
   // ── Frames ───────────────────────────────────────────────────────────────────────────────────
   // Sharpness drops a notch when frames run long, so weak laptops and phones stay smooth.

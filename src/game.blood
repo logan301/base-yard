@@ -115,6 +115,12 @@ pub struct Game {
     pub press_at: V3
     pub use_t: f32
     pub use_id: u32
+    /// Played with fingers: on-screen buttons, and words that fit them.
+    pub touch: bool
+    /// The on-screen Snap button. It stays on until it is tapped again.
+    pub pin: bool
+    /// Which on-screen buttons have a use right now, as last told to the page.
+    pub pads: u32
 }
 
 pub fn Game.new() -> Game {
@@ -131,6 +137,7 @@ pub fn Game.new() -> Game {
         time: 0.0, rolls: 0, toast: "", toast_t: 0.0, save_t: 0.0, grass: scatter(5200, 0.0, 52.0, 2000, 0.7, 1.5), mow: true
         ui: Vec.filled<str>(U_COUNT, "?"), bag: false, tab: 0, find: "", over: BLOCK, pics: move pics, want: [], meshes: []
         press: false, press_t: 0.0, press_at: v3(0.0, 0.0, 0.0), use_t: -1.0, use_id: 0
+        touch: false, pin: false, pads: 0
     }
 }
 
@@ -197,7 +204,7 @@ pub fn Game.hand(g: Game) -> Hand {
     let shift = g.held(g.snap_key)
     if g.slot > 1 {
         let n = g.belt[g.slot.to_u64()]
-        return Hand { kind: g.rules.items[n.to_u64()].kind, item: n, turns: g.turns, shift: shift, mode: g.snap }
+        return Hand { kind: g.rules.items[n.to_u64()].kind, item: n, turns: g.turns, shift: shift || g.pin, mode: g.snap }
     }
     Hand { kind: if g.flipped { mirror_of(g.plan_kind) } else { g.plan_kind }, item: BLOCK, turns: g.turns, shift: shift, mode: g.snap }
 }
@@ -521,6 +528,13 @@ fn Game.spin(mut g: Game) {
     if g.rules.info[h.kind.to_u64()].turns { g.turns += 1 }
 }
 
+/// The on-screen Flip button, for stairs that have a mirror image.
+fn Game.flip(mut g: Game) {
+    if g.slot != 0 || mirror_of(g.plan_kind) == g.plan_kind { return }
+    g.flipped = !g.flipped
+    g.good.show = false
+}
+
 /// The left button goes down with a piece in hand.
 fn Game.begin_place(mut g: Game) needs { Host } {
     if !g.has_piece() { return }
@@ -591,6 +605,12 @@ pub fn Game.action(mut g: Game, a: str) needs { Host } {
         "ring" => { if g.ring { g.close_ring() } else { g.open_ring() } }
         "use" => { if g.slot == 1 { g.strike() } else { g.begin_place() } }
         "spin" => g.spin(),
+        "flip" => g.flip(),
+        "pin" => {
+            g.pin = !g.pin
+            g.good.show = false
+        }
+        "touch" => g.touch = n == 1,
         "bag" => g.pack(!g.bag),
         "tab" => {
             g.tab = n.to_u32()
@@ -681,6 +701,30 @@ pub fn Game.key(mut g: Game, code: str, down: bool) needs { Host } {
     }
 }
 
+/// Selects the slice of the open wheel that lies in this direction from its middle.
+fn Game.point(mut g: Game, x: f32, y: f32) needs { Host } {
+    let n: u64 = if g.slot == 0 { PLAN_KINDS.to_u64() } else { g.acts.len() }
+    if n == 0 { return }
+    let turn = std.f32.atan2(x, -y) / (2.0 * PI) + 1.0
+    let i = (turn * n.to_f32() + 0.25).to_u64() % n
+    if i != g.ring_sel { g.play(S_CHANGE, 0.5, 0.0) }
+    g.ring_sel = i
+}
+
+/// A finger on the open wheel, measured from its middle in wheel radii. Lifting it takes the slice it is on;
+/// lifting it in the middle or well outside closes the wheel.
+pub fn Game.finger(mut g: Game, x: f32, y: f32, up: bool) needs { Host } {
+    if g.busy() || !g.ring { return }
+    let l = std.f32.sqrt(x * x + y * y)
+    if l > 0.45 && l < 1.25 {
+        g.point(x, y)
+        if up {
+            let i = g.ring_sel
+            g.choose(i)
+        }
+    } else if up { g.close_ring() }
+}
+
 pub fn Game.look(mut g: Game, dx: f32, dy: f32) needs { Host } {
     if g.busy() { return }
     if g.ring {
@@ -692,11 +736,9 @@ pub fn Game.look(mut g: Game, dx: f32, dy: f32) needs { Host } {
             g.ring_y *= 110.0 / l
         }
         if l > 24.0 {
-            let n: u64 = if g.slot == 0 { PLAN_KINDS.to_u64() } else { g.acts.len() }
-            let turn = std.f32.atan2(g.ring_x, -g.ring_y) / (2.0 * PI) + 1.0
-            let i = (turn * n.to_f32() + 0.25).to_u64() % n
-            if i != g.ring_sel { g.play(S_CHANGE, 0.5, 0.0) }
-            g.ring_sel = i
+            let x = g.ring_x
+            let y = g.ring_y
+            g.point(x, y)
         }
         return
     }
@@ -713,7 +755,7 @@ pub fn Game.press(mut g: Game, button: u32, down: bool) needs { Host } {
     if button == 2 { if down { g.open_ring() } else { g.close_ring() } }
     if button != 0 { return }
     if !down {
-        if g.press { g.say("You need to hold down the left mouse button to build this object") }
+        if g.press { g.say(if g.touch { "Hold Place to build this" } else { "You need to hold down the left mouse button to build this object" }) }
         g.press = false
         return
     }
@@ -801,7 +843,27 @@ fn Game.axis(g: Game, plus: str, minus: str, plus2: str, minus2: str) -> f32 {
     a - b
 }
 
+/// Shows only the on-screen buttons that do something with what is in hand and what is looked at.
+fn Game.buttons(mut g: Game) needs { Host } {
+    let near = g.hover.ok && g.hover.t <= REACH && g.hover.idx < g.world.ps.len()
+    let opens = false
+    if near {
+        let p = g.world.ps[g.hover.idx]
+        opens = !p.is_block() && (g.can_pick(p) || g.rules.items[p.item.to_u64()].moves > 0)
+    }
+    let has = g.has_piece()
+    let is = [
+        g.slot == 0 || (g.slot == 1 && near), has && g.rules.info[g.hand().kind.to_u64()].turns, g.slot == 0 && mirror_of(g.plan_kind) != g.plan_kind
+        g.slot > 1 && has && g.snap > 0, g.pin, opens, has, g.slot == 1, g.me.free
+    ]
+    let now: u32 = 0
+    for i in 0u32..PADS { if is[i.to_u64()] { now = now | (1u32 << i) } }
+    for i in 0u32..PADS { if ((now ^ g.pads) >> i) & 1 == 1 { Host.mark(bytes("touch"), bytes(pad_name(i)), (now >> i) & 1) } }
+    g.pads = now
+}
+
 fn Game.hud(mut g: Game) needs { Host } {
+    if g.touch { g.buttons() }
     let panel = if g.open { menu_html(g) } else { "" }
     g.show(U_PANEL, panel)
     let toast = if g.toast_t > 0.0 && !g.open { g.toast.clone() } else { "" }
@@ -849,7 +911,7 @@ pub fn Game.tick(mut g: Game, dt_in: f32, w: f32, h: f32) needs { Host } {
             p.moved += dt
         }
         g.doors(dt)
-        let run = g.held("ShiftLeft") || g.stick_x * g.stick_x + g.stick_z * g.stick_z > 0.8
+        let run = g.held("ShiftLeft") || (!g.me.free && g.stick_x * g.stick_x + g.stick_z * g.stick_z > 0.8)
         let wish = Wish {
             x: g.axis("KeyD", "KeyA", "ArrowRight", "ArrowLeft") + g.stick_x
             z: g.axis("KeyW", "KeyS", "ArrowUp", "ArrowDown") + g.stick_z
